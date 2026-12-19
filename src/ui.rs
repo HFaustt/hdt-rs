@@ -224,32 +224,46 @@ window.overlay-win {
     font-size: 9.5px;
     font-weight: 600;
 }
-.lobby-row {
-    padding: 3px 5px;
-    border-radius: 6px;
-    font-size: 10.5px;
-    margin-bottom: 2px;
-    border: 1px solid transparent;
-    transition: background-color 120ms ease;
+.portrait-col {
+    background-color: transparent;
 }
-.lobby-row:hover {
-    background-color: rgba(245, 158, 11, 0.24);
-    border-color: rgba(251, 191, 36, 0.55);
+.portrait-col-preview {
+    background-color: rgba(245, 158, 11, 0.08);
+    border: 1px dashed rgba(251, 191, 36, 0.55);
+    border-radius: 10px;
 }
-.lobby-local {
-    background-color: rgba(59, 130, 246, 0.24);
-    border-color: rgba(96, 165, 250, 0.42);
+.portrait-slot {
+    background-color: transparent;
+    border-radius: 8px;
+    border: 1.5px solid transparent;
+    transition: border-color 100ms ease, background-color 100ms ease;
 }
-.lobby-next {
-    background-color: rgba(239, 68, 68, 0.24);
-    border-color: rgba(248, 113, 113, 0.45);
+.portrait-slot-preview {
+    border: 1px dashed rgba(148, 163, 184, 0.40);
 }
-.lobby-selected {
-    background-color: rgba(245, 158, 11, 0.30);
-    border-color: rgba(251, 191, 36, 0.72);
+.portrait-slot-active {
+    border-color: rgba(251, 191, 36, 0.85);
+    background-color: rgba(245, 158, 11, 0.12);
 }
-.lobby-dead {
-    opacity: 0.52;
+.portrait-seen-chip {
+    background-color: rgba(11, 15, 25, 0.86);
+    border: 1px solid rgba(56, 189, 248, 0.70);
+    border-radius: 4px;
+    color: #7dd3fc;
+    font-size: 9px;
+    font-weight: 800;
+    padding: 0px 4px;
+    font-family: "JetBrains Mono", "Inter", monospace;
+}
+.portrait-hp-chip {
+    background-color: rgba(11, 15, 25, 0.82);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    border-radius: 4px;
+    color: #fde68a;
+    font-size: 8.5px;
+    font-weight: 700;
+    padding: 0px 3px;
+    font-family: "JetBrains Mono", "Inter", monospace;
 }
 .stat-card {
     background-color: alpha(currentColor, 0.06);
@@ -722,54 +736,46 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     timer_pill.append(&timer_lbl);
     hud_overlay.add_overlay(&timer_pill);
 
-    // ZONE 4: LEFT-CENTER — Interactive Lobby Leaderboard (ONLY interactive input region!)
-    let lobby_card = GtkBox::new(Orientation::Vertical, 2);
-    lobby_card.add_css_class("hud-panel");
-    lobby_card.set_halign(Align::Start);
-    lobby_card.set_valign(Align::Center);
-    lobby_card.set_margin_start(6);
-    lobby_card.set_size_request(192, -1);
+    // ZONE 4: INVISIBLE HOVER HITBOXES ALIGNED OVER HEARTHSTONE'S OWN 8 PORTRAITS!
+    // Uses zero duplicate icons — only micro "T#" seen badges + hover detection.
+    let portrait_col = GtkBox::new(Orientation::Vertical, 0);
+    portrait_col.add_css_class("portrait-col");
+    portrait_col.set_halign(Align::Start);
+    portrait_col.set_valign(Align::Start);
+    // Initial proportions tuned for 1536x960 (16:10); dynamically updated each tick from actual overlay size
+    portrait_col.set_margin_start(116);
+    portrait_col.set_margin_top(158);
+    portrait_col.set_size_request(86, 596);
+    let lobby_card = portrait_col.clone(); // alias for input-region updater
+    let lobby_box = portrait_col.clone();
+    hud_overlay.add_overlay(&portrait_col);
 
-    let lobby_hdr_row = GtkBox::new(Orientation::Horizontal, 4);
-    let lobby_hdr_lbl = Label::new(Some("LOBBY"));
-    lobby_hdr_lbl.add_css_class("section-hdr");
-    lobby_hdr_lbl.set_halign(Align::Start);
-    lobby_hdr_lbl.set_hexpand(true);
-    let lobby_hint_lbl = Label::new(Some("hover = board"));
-    lobby_hint_lbl.add_css_class("hud-muted");
-    lobby_hdr_row.append(&lobby_hdr_lbl);
-    lobby_hdr_row.append(&lobby_hint_lbl);
-    let lobby_box = GtkBox::new(Orientation::Vertical, 1);
-    lobby_card.append(&lobby_hdr_row);
-    lobby_card.append(&lobby_box);
-    hud_overlay.add_overlay(&lobby_card);
-
-    // Clear hover when mouse leaves the entire lobby card
+    // Clear hover when mouse leaves the portrait column
     {
         let st = Rc::clone(&state);
         let motion = EventControllerMotion::new();
         motion.connect_leave(move |_| {
             st.borrow_mut().hovered_player_key = None;
         });
-        lobby_card.add_controller(motion);
+        portrait_col.add_controller(motion);
     }
 
-    // ZONE 4B: HOVER POPUP — Rich Last-Seen Board with Visual Hearthstone Cards!
-    let hover_popup = GtkBox::new(Orientation::Vertical, 6);
+    // ZONE 4B: HOVER POPUP — Rich Last-Seen Board with compact Visual Hearthstone Cards!
+    let hover_popup = GtkBox::new(Orientation::Vertical, 5);
     hover_popup.add_css_class("hover-popup");
     hover_popup.set_halign(Align::Start);
     hover_popup.set_valign(Align::Center);
-    hover_popup.set_margin_start(206);
+    hover_popup.set_margin_start(222);
     hover_popup.set_visible(false);
     hud_overlay.add_overlay(&hover_popup);
 
-    // ZONE 5: RIGHT-CENTER — Last-Seen Opponent Board (with real HS tile art!)
+    // ZONE 5: RIGHT-CENTER — Last-Seen Opponent Board (compact tile bars)
     let opp_card = GtkBox::new(Orientation::Vertical, 2);
     opp_card.add_css_class("hud-panel");
     opp_card.set_halign(Align::End);
     opp_card.set_valign(Align::Center);
-    opp_card.set_margin_end(14);
-    opp_card.set_size_request(265, -1);
+    opp_card.set_margin_end(12);
+    opp_card.set_size_request(236, -1);
 
     let opp_hdr_lbl = Label::new(Some("OPPONENT BOARD"));
     opp_hdr_lbl.add_css_class("section-hdr");
@@ -887,12 +893,12 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     let preview_cb = CheckButton::with_label("Preview all HUD zones on screen (real card art!)");
     preview_cb.set_active(false);
     let hover_cb =
-        CheckButton::with_label("Interactive Lobby hover (hover hero on left to see card board)");
+        CheckButton::with_label("Hover in-game portraits for last-seen board popup");
     hover_cb.set_active(init_hover);
     let ct_cb =
         CheckButton::with_label("Click-through Hearthstone board (passes clicks everywhere else)");
     ct_cb.set_active(init_ct);
-    let show_lobby_cb = CheckButton::with_label("Show Lobby Leaderboard (left edge)");
+    let show_lobby_cb = CheckButton::with_label("Show 'T#' seen badges on in-game portraits");
     show_lobby_cb.set_active(state.borrow().config.show_lobby_in_overlay);
     let show_opp_cb = CheckButton::with_label("Show Opponent Board (right edge)");
     show_opp_cb.set_active(state.borrow().config.show_opponent_board_hud);
@@ -1278,70 +1284,122 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let secs = hud_snap.phase_elapsed_secs;
         timer_lbl.set_text(&format!("{}:{:02}", secs / 60, secs % 60));
 
-        // --- ZONE 4: Left-Edge Interactive Lobby Leaderboard ---
-        lobby_card.set_visible(show_lobby && (is_preview || !hud_snap.lobby.is_empty()));
-        lobby_hint_lbl.set_visible(hv);
+        // --- ZONE 4: Invisible Hover Hitboxes Aligned Over Hearthstone's Own 8 Portraits ---
+        let ow = overlay_win.width() as f64;
+        let oh = overlay_win.height() as f64;
+        if ow > 200.0 && oh > 200.0 {
+            let col_x = (ow * 0.075).round() as i32;
+            let col_y = (oh * 0.162).round() as i32;
+            let col_w = (ow * 0.058).round().max(64.0) as i32;
+            let col_h = (oh * 0.618).round().max(320.0) as i32;
+            portrait_col.set_margin_start(col_x);
+            portrait_col.set_margin_top(col_y);
+            portrait_col.set_size_request(col_w, col_h);
+            hover_popup.set_margin_start(col_x + col_w + 14);
+        }
+
+        if is_preview {
+            portrait_col.add_css_class("portrait-col-preview");
+        } else {
+            portrait_col.remove_css_class("portrait-col-preview");
+        }
+
+        let show_portrait_layer = (hv || show_lobby) && (is_preview || !hud_snap.lobby.is_empty());
+        portrait_col.set_visible(show_portrait_layer);
+
         let lobby_sig = format!(
-            "{:?}|{:?}|{}",
+            "{:?}|{}|{}|{}|{}|{}",
             active_key,
             is_preview,
+            show_lobby,
+            hv,
+            overlay_win.height(),
             hud_snap
                 .lobby
                 .iter()
                 .map(|p| format!(
-                    "{}:{}:{}:{}:{}:{}:{}:{}",
+                    "{}:{}:{}:{}",
                     p.card_id,
                     p.leaderboard_place,
                     p.total_hp(),
-                    p.tech_level,
-                    p.last_seen_turn.unwrap_or(0),
-                    p.last_seen_board.len(),
-                    p.is_local,
-                    p.is_next_opponent
+                    p.last_seen_turn.unwrap_or(0)
                 ))
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        if show_lobby && lobby_sig != state.borrow().last_lobby_sig {
+        if show_portrait_layer && lobby_sig != state.borrow().last_lobby_sig {
             state.borrow_mut().last_lobby_sig = lobby_sig;
             clear_children(&lobby_box);
-            for p in &hud_snap.lobby {
-                let pkey = player_key(p);
-                let is_selected = active_key.as_deref() == Some(pkey.as_str());
-                let thumb_path = state
-                    .borrow_mut()
-                    .art
-                    .get_or_fetch(ArtKind::Portrait, &p.card_id);
-                let row = make_lobby_row(p, thumb_path.as_deref(), is_selected);
-
-                // Hover enters this hero row -> instantly show their last-seen card board
-                {
-                    let st = Rc::clone(&state);
-                    let pk = pkey.clone();
-                    let motion = EventControllerMotion::new();
-                    motion.connect_enter(move |_, _, _| {
-                        st.borrow_mut().hovered_player_key = Some(pk.clone());
-                    });
-                    row.add_controller(motion);
+            let slot_h = (overlay_win.height() as f64 * 0.618 / 8.0).round().max(40.0) as i32;
+            for idx in 0..8 {
+                let maybe_p = hud_snap.lobby.get(idx);
+                let slot = Overlay::new();
+                slot.add_css_class("portrait-slot");
+                slot.set_size_request(-1, slot_h);
+                slot.set_vexpand(true);
+                slot.set_hexpand(true);
+                if is_preview {
+                    slot.add_css_class("portrait-slot-preview");
                 }
-                // Click pins/unpins this hero's popup
-                {
-                    let st = Rc::clone(&state);
-                    let pk = pkey;
-                    let click = GestureClick::new();
-                    click.connect_released(move |_, _, _, _| {
-                        let mut s = st.borrow_mut();
-                        if s.pinned_player_key.as_deref() == Some(pk.as_str()) {
-                            s.pinned_player_key = None;
-                        } else {
-                            s.pinned_player_key = Some(pk.clone());
+                let bg = GtkBox::new(Orientation::Vertical, 0);
+                bg.set_hexpand(true);
+                bg.set_vexpand(true);
+                slot.set_child(Some(&bg));
+
+                if let Some(p) = maybe_p {
+                    let pkey = player_key(p);
+                    if active_key.as_deref() == Some(pkey.as_str()) {
+                        slot.add_css_class("portrait-slot-active");
+                    }
+
+                    // Show ONLY a tiny micro-chip if we have captured their last-seen board!
+                    if show_lobby {
+                        if let Some(t) = p.last_seen_turn {
+                            let seen = Label::new(Some(&format!("T{t}")));
+                            seen.add_css_class("portrait-seen-chip");
+                            seen.set_halign(Align::Start);
+                            seen.set_valign(Align::Start);
+                            seen.set_margin_top(2);
+                            seen.set_margin_start(2);
+                            slot.add_overlay(&seen);
                         }
-                        s.last_lobby_sig.clear();
-                    });
-                    row.add_controller(click);
-                }
+                        if is_preview {
+                            let nm = Label::new(Some(&format!("#{}", idx + 1)));
+                            nm.add_css_class("portrait-hp-chip");
+                            nm.set_halign(Align::End);
+                            nm.set_valign(Align::End);
+                            nm.set_margin_bottom(2);
+                            nm.set_margin_end(2);
+                            slot.add_overlay(&nm);
+                        }
+                    }
 
-                lobby_box.append(&row);
+                    // Hover directly over Hearthstone's in-game portrait -> show last-seen board popup!
+                    if hv {
+                        let st = Rc::clone(&state);
+                        let pk = pkey.clone();
+                        let motion = EventControllerMotion::new();
+                        motion.connect_enter(move |_, _, _| {
+                            st.borrow_mut().hovered_player_key = Some(pk.clone());
+                        });
+                        slot.add_controller(motion);
+
+                        let st = Rc::clone(&state);
+                        let pk = pkey;
+                        let click = GestureClick::new();
+                        click.connect_released(move |_, _, _, _| {
+                            let mut s = st.borrow_mut();
+                            if s.pinned_player_key.as_deref() == Some(pk.as_str()) {
+                                s.pinned_player_key = None;
+                            } else {
+                                s.pinned_player_key = Some(pk.clone());
+                            }
+                            s.last_lobby_sig.clear();
+                        });
+                        slot.add_controller(click);
+                    }
+                }
+                lobby_box.append(&slot);
             }
         }
 
@@ -1513,81 +1571,6 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     });
 }
 
-fn make_lobby_row(
-    p: &LobbyPlayer,
-    thumb_path: Option<&std::path::Path>,
-    is_selected: bool,
-) -> GtkBox {
-    let row = GtkBox::new(Orientation::Horizontal, 5);
-    row.add_css_class("lobby-row");
-    if is_selected {
-        row.add_css_class("lobby-selected");
-    } else if p.is_local {
-        row.add_css_class("lobby-local");
-    } else if p.is_next_opponent {
-        row.add_css_class("lobby-next");
-    }
-    if !p.is_alive() {
-        row.add_css_class("lobby-dead");
-    }
-
-    // Small square hero portrait thumbnail (can_shrink + Overflow::Hidden prevents GTK4 bloat!)
-    let thumb_wrap = GtkBox::new(Orientation::Horizontal, 0);
-    thumb_wrap.add_css_class("hero-thumb");
-    thumb_wrap.set_size_request(28, 28);
-    thumb_wrap.set_halign(Align::Start);
-    thumb_wrap.set_valign(Align::Center);
-    thumb_wrap.set_hexpand(false);
-    thumb_wrap.set_vexpand(false);
-    thumb_wrap.set_overflow(Overflow::Hidden);
-
-    if let Some(path) = thumb_path {
-        let pic = Picture::for_filename(path);
-        pic.set_can_shrink(true);
-        pic.set_content_fit(ContentFit::Cover);
-        pic.set_size_request(28, 28);
-        pic.set_hexpand(false);
-        pic.set_vexpand(false);
-        thumb_wrap.append(&pic);
-    } else {
-        let ph = Label::new(Some(&format!("{}", p.leaderboard_place)));
-        ph.set_size_request(28, 28);
-        ph.set_hexpand(true);
-        ph.set_vexpand(true);
-        thumb_wrap.append(&ph);
-    }
-    row.append(&thumb_wrap);
-
-    let info_col = GtkBox::new(Orientation::Vertical, 0);
-    info_col.set_hexpand(true);
-    let top = Label::new(Some(&format!(
-        "{}. {}",
-        p.leaderboard_place,
-        truncate(&p.name, 11)
-    )));
-    top.set_halign(Align::Start);
-    info_col.append(&top);
-
-    let sub_row = GtkBox::new(Orientation::Horizontal, 3);
-    let tier = Label::new(Some(&format!("★{}", p.tech_level)));
-    tier.add_css_class("tier-badge");
-    sub_row.append(&tier);
-    if let Some(t) = p.last_seen_turn {
-        let seen = Label::new(Some(&format!("T{t}")));
-        seen.add_css_class("seen-badge");
-        sub_row.append(&seen);
-    }
-    info_col.append(&sub_row);
-    row.append(&info_col);
-
-    let hp = Label::new(Some(&format!("{}", p.total_hp())));
-    hp.set_width_chars(3);
-    hp.set_xalign(1.0);
-    row.append(&hp);
-
-    row
-}
-
 fn render_hover_board_popup(container: &GtkBox, p: &LobbyPlayer, art: &mut ArtCache) {
     let hdr = GtkBox::new(Orientation::Horizontal, 8);
     if let Some(hero_path) = art.get_or_fetch(ArtKind::Portrait, &p.card_id) {
@@ -1662,12 +1645,12 @@ fn make_visual_card(m: &MinionSnapshot, art_path: Option<&std::path::Path>) -> G
     if m.taunt {
         card.add_css_class("hs-card-taunt");
     }
-    card.set_size_request(106, 146);
+    card.set_size_request(94, 130);
 
     // Artwork overlay with Tavern Tier star pip at top-left
     let art_ov = Overlay::new();
     art_ov.add_css_class("hs-card-art-wrap");
-    art_ov.set_size_request(96, 80);
+    art_ov.set_size_request(86, 68);
     art_ov.set_overflow(Overflow::Hidden);
     art_ov.set_vexpand(false);
 
@@ -1675,12 +1658,12 @@ fn make_visual_card(m: &MinionSnapshot, art_path: Option<&std::path::Path>) -> G
         let pic = Picture::for_filename(path);
         pic.set_can_shrink(true);
         pic.set_content_fit(ContentFit::Cover);
-        pic.set_size_request(96, 80);
+        pic.set_size_request(86, 68);
         art_ov.set_child(Some(&pic));
     } else {
         let ph = Label::new(Some("?"));
         ph.add_css_class("hud-muted");
-        ph.set_size_request(96, 80);
+        ph.set_size_request(86, 68);
         art_ov.set_child(Some(&ph));
     }
 
@@ -1774,23 +1757,23 @@ fn make_tile_minion_row(m: &MinionSnapshot, tile_path: Option<&std::path::Path>)
     if m.is_golden {
         ov.add_css_class("minion-row-golden");
     }
-    ov.set_size_request(248, 28);
+    ov.set_size_request(226, 26);
     ov.set_overflow(Overflow::Hidden);
     ov.set_vexpand(false);
 
     if let Some(path) = tile_path {
         let bg_wrap = GtkBox::new(Orientation::Horizontal, 0);
-        bg_wrap.set_size_request(248, 28);
+        bg_wrap.set_size_request(226, 26);
         bg_wrap.set_overflow(Overflow::Hidden);
         let pic = Picture::for_filename(path);
         pic.set_can_shrink(true);
         pic.set_content_fit(ContentFit::Cover);
-        pic.set_size_request(248, 28);
+        pic.set_size_request(226, 26);
         bg_wrap.append(&pic);
         ov.set_child(Some(&bg_wrap));
     } else {
         let bg = GtkBox::new(Orientation::Horizontal, 0);
-        bg.set_size_request(248, 28);
+        bg.set_size_request(226, 26);
         ov.set_child(Some(&bg));
     }
 
