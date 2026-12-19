@@ -25,6 +25,111 @@ pub const ALL_BG_TRIBES: &[&str] = &[
     "Aberration",
 ];
 
+pub const ALL_EFFECT_FILTERS: &[&str] = &[
+    "All Effects",
+    "Battlecry",
+    "Deathrattle",
+    "End of Turn",
+    "Start of Combat",
+    "Rally",
+    "Avenge",
+    "Divine Shield",
+    "Taunt",
+    "Reborn",
+    "Venomous",
+    "Windfury",
+    "Magnetic",
+    "Spellcraft",
+];
+
+/// Strips Hearthstone XML/formatting tokens (`<b>`, `[x]`, `@`, `$`, newlines) for crisp UI display.
+pub fn clean_card_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            '\n' | '\r' => {
+                if !out.ends_with(' ') && !out.is_empty() {
+                    out.push(' ');
+                }
+            }
+            '$' | '#' | '@' => {}
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("[x]", "")
+        .replace("  ", " ")
+        .trim()
+        .to_string()
+}
+
+impl CardInfo {
+    pub fn matches_effect(&self, effect: &str) -> bool {
+        if effect.is_empty() || effect == "All Effects" {
+            return true;
+        }
+        let lower = clean_card_text(&self.text).to_ascii_lowercase();
+        match effect {
+            "Battlecry" => lower.contains("battlecry"),
+            "Deathrattle" => self.deathrattle || lower.contains("deathrattle"),
+            "End of Turn" => lower.contains("end of your turn") || lower.contains("end of turn"),
+            "Start of Combat" => lower.contains("start of combat"),
+            "Rally" => lower.contains("rally"),
+            "Avenge" => lower.contains("avenge"),
+            "Divine Shield" => self.divine_shield || lower.contains("divine shield"),
+            "Taunt" => self.taunt || lower.contains("taunt"),
+            "Reborn" => self.reborn || lower.contains("reborn"),
+            "Venomous" => self.venomous || self.poisonous || lower.contains("venomous") || lower.contains("poisonous"),
+            "Windfury" => self.windfury || self.mega_windfury || lower.contains("windfury"),
+            "Magnetic" => lower.contains("magnetic"),
+            "Spellcraft" => lower.contains("spellcraft"),
+            _ => true,
+        }
+    }
+
+    pub fn keyword_tags(&self) -> Vec<&'static str> {
+        let mut tags = Vec::new();
+        let lower = clean_card_text(&self.text).to_ascii_lowercase();
+        if lower.contains("battlecry") {
+            tags.push("BC");
+        }
+        if self.deathrattle || lower.contains("deathrattle") {
+            tags.push("DR");
+        }
+        if lower.contains("end of your turn") || lower.contains("end of turn") {
+            tags.push("EoT");
+        }
+        if lower.contains("start of combat") {
+            tags.push("SoC");
+        }
+        if lower.contains("avenge") {
+            tags.push("AVG");
+        }
+        if lower.contains("rally") {
+            tags.push("RLY");
+        }
+        if self.taunt {
+            tags.push("T");
+        }
+        if self.divine_shield {
+            tags.push("DS");
+        }
+        if self.reborn {
+            tags.push("RB");
+        }
+        if self.venomous || self.poisonous {
+            tags.push("VNM");
+        }
+        if self.windfury {
+            tags.push("WF");
+        }
+        tags
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CardInfo {
     pub id: String,
@@ -107,6 +212,7 @@ impl CardDb {
         active_tribes: &HashSet<String>,
         tier_filter: Option<u8>,
         tribe_filter: Option<&str>,
+        effect_filter: Option<&str>,
         search: &str,
     ) -> Vec<&CardInfo> {
         let max_tier = if include_tier_7 { 7 } else { 6 };
@@ -139,6 +245,11 @@ impl CardDb {
                     } else if !c.subsets.iter().any(|s| s.eq_ignore_ascii_case(tribe))
                         && !race_label(c.race).eq_ignore_ascii_case(tribe)
                     {
+                        return false;
+                    }
+                }
+                if let Some(eff) = effect_filter {
+                    if !c.matches_effect(eff) {
                         return false;
                     }
                 }
