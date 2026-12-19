@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="184" height="69" viewBox="0 0 184 69">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1a2033"/>
+      <stop offset="100%" stop-color="#0b0e17"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="100%" stop-color="#d97706"/>
+    </linearGradient>
+  </defs>
+  <rect width="184" height="69" fill="url(#bg)"/>
+  <circle cx="34" cy="34" r="30" fill="#f59e0b" opacity="0.14"/>
+  <path d="M34 11 L52 17.5 V34 C52 46 43 54 34 58 C25 54 16 46 16 34 V17.5 Z"
+        fill="#1e2436" stroke="url(#gold)" stroke-width="3" stroke-linejoin="round"/>
+  <rect x="25" y="38" width="4.5" height="8" rx="1" fill="#34d399"/>
+  <rect x="31.75" y="34" width="4.5" height="12" rx="1" fill="#fbbf24"/>
+  <rect x="38.5" y="40" width="4.5" height="6" rx="1" fill="#f87171"/>
+  <path d="M26 30 C26 22 31 19 36 20 C40 21 42 25 39 29" fill="none" stroke="url(#gold)" stroke-width="2.5" stroke-linecap="round"/>
+  <text x="64" y="34" font-family="DejaVu Sans, sans-serif" font-size="22" font-weight="bold" fill="#f8fafc">hdt-rs</text>
+  <text x="65" y="50" font-family="DejaVu Sans, sans-serif" font-size="9.5" letter-spacing="1.4" fill="#fbbf24">BATTLEGROUNDS</text>
+</svg>

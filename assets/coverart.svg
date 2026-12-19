@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="264" height="352" viewBox="0 0 264 352">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e253b"/>
+      <stop offset="55%" stop-color="#111522"/>
+      <stop offset="100%" stop-color="#090b12"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef3c7"/>
+      <stop offset="45%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="38%" r="45%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="264" height="352" fill="url(#bg)"/>
+  <rect x="10" y="10" width="244" height="332" rx="14" fill="none" stroke="#334155" stroke-width="2" opacity="0.7"/>
+  <circle cx="132" cy="134" r="108" fill="url(#glow)"/>
+  <path d="M132 54 L196 77 V138 C196 179 166 209 132 226 C98 209 68 179 68 138 V77 Z"
+        fill="#1b2133" stroke="url(#gold)" stroke-width="8" stroke-linejoin="round"/>
+  <path d="M99 146 C99 116 118 98 140 102 C157 105 164 122 155 137 C148 148 129 150 122 138 C117 130 120 119 130 119"
+        fill="none" stroke="url(#gold)" stroke-width="10" stroke-linecap="round"/>
+  <rect x="100" y="168" width="15" height="24" rx="3" fill="#34d399"/>
+  <rect x="124.5" y="160" width="15" height="32" rx="3" fill="#fbbf24"/>
+  <rect x="149" y="172" width="15" height="20" rx="3" fill="#f87171"/>
+  <text x="132" y="278" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="38" font-weight="bold" fill="#f8fafc">hdt-rs</text>
+  <text x="132" y="302" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="13" letter-spacing="2.2" fill="#fbbf24">BATTLEGROUNDS</text>
+  <text x="132" y="320" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="10" letter-spacing="1.6" fill="#94a3b8">NATIVE LINUX OVERLAY</text>
+</svg>

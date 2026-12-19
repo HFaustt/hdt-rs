@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#171b29"/>
+      <stop offset="100%" stop-color="#0b0d14"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fde68a"/>
+      <stop offset="50%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="46%" r="48%">
+      <stop offset="0%" stop-color="#f59e0b" stop-opacity="0.32"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="26" fill="url(#bg)" stroke="#334155" stroke-width="3"/>
+  <circle cx="64" cy="58" r="50" fill="url(#glow)"/>
+  <!-- Shield / deck badge -->
+  <path d="M64 18 L98 30 V62 C98 84 82 100 64 109 C46 100 30 84 30 62 V30 Z"
+        fill="#1e2436" stroke="url(#gold)" stroke-width="5" stroke-linejoin="round"/>
+  <!-- Inner hearth swirl / bar chart motif -->
+  <path d="M47 68 C47 52 57 42 69 44 C78 46 82 55 77 63 C73 69 63 70 59 64 C56 60 58 54 63 54"
+        fill="none" stroke="url(#gold)" stroke-width="5.5" stroke-linecap="round"/>
+  <!-- Rust/odds bars at bottom of shield -->
+  <rect x="47" y="79" width="8" height="12" rx="2" fill="#34d399"/>
+  <rect x="60" y="75" width="8" height="16" rx="2" fill="#fbbf24"/>
+  <rect x="73" y="81" width="8" height="10" rx="2" fill="#f87171"/>
+</svg>
