@@ -357,7 +357,7 @@ struct SharedAppState {
     last_browser_sig: String,
     last_recap_sig: String,
     art_dirty: bool,
-    css_provider: CssProvider,
+    css_provider: Option<CssProvider>,
 }
 
 enum BgResult {
@@ -370,7 +370,7 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
     let state = Rc::new(RefCell::new(SharedAppState {
         tailer: LogTailer::new(config.hearthstone_logs_dir.clone()),
         tracker: GameTracker::new(config.sim_iterations),
-        css_provider: CssProvider::new(),
+        css_provider: None,
         config,
         db,
         history,
@@ -410,8 +410,10 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
         }
         *built.borrow_mut() = true;
         {
-            let s = state.borrow();
-            apply_theme(&s.css_provider, s.config.overlay_theme);
+            let mut s = state.borrow_mut();
+            let provider = CssProvider::new();
+            apply_theme(&provider, s.config.overlay_theme);
+            s.css_provider = Some(provider);
         }
         build_windows(app, Rc::clone(&state));
     });
@@ -1350,7 +1352,9 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             };
             let mut s = st.borrow_mut();
             s.config.overlay_theme = theme;
-            apply_theme(&s.css_provider, theme);
+            if let Some(ref provider) = s.css_provider {
+                apply_theme(provider, theme);
+            }
             let _ = s.config.save();
         });
     }
