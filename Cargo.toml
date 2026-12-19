@@ -1,0 +1,15 @@
+[package]
+name = "hdt-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Native Linux / Hyprland Hearthstone Battlegrounds companion in Rust"
+
+[dependencies]
+gtk4 = { version = "0.11", features = ["v4_14"] }
+gtk4-layer-shell = { version = "0.9", features = ["v1_3"] }
+quick-xml = "0.42"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+ureq = "3"
+chrono = { version = "0.4", features = ["serde"] }
