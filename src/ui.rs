@@ -443,7 +443,6 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         .application(app)
         .title("hdt-rs Overlay")
         .decorated(false)
-        .resizable(false)
         .build();
     overlay_win.add_css_class("overlay-win");
     overlay_win.set_opacity(init_opacity);
