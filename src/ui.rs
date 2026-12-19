@@ -10,8 +10,8 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, ContentFit,
-    CssProvider, DrawingArea, EventControllerMotion, GestureClick, Label, Orientation, Overlay,
-    Picture, Scale, ScrolledWindow, SpinButton, Stack, StackSwitcher,
+    CssProvider, DrawingArea, EventControllerMotion, GestureClick, Label, Orientation, Overflow,
+    Overlay, Picture, Scale, ScrolledWindow, SpinButton, Stack, StackSwitcher,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use std::cell::RefCell;
@@ -182,9 +182,9 @@ window.overlay-win {
 }
 .minion-row {
     background-color: rgba(24, 30, 44, 0.88);
-    border: 1px solid rgba(148, 163, 184, 0.20);
+    border: 1px solid rgba(148, 163, 184, 0.24);
     border-radius: 6px;
-    padding: 2px 6px;
+    padding: 0px;
     margin-bottom: 2px;
     font-size: 11px;
 }
@@ -308,6 +308,14 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
     }));
 
     app.connect_activate(move |app| {
+        if let Some(existing) = app
+            .windows()
+            .into_iter()
+            .find(|w| w.title().as_deref() == Some("hdt-rs — Battlegrounds Companion"))
+        {
+            existing.present();
+            return;
+        }
         load_css();
         build_windows(app, Rc::clone(&state));
     });
@@ -719,8 +727,8 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     lobby_card.add_css_class("hud-panel");
     lobby_card.set_halign(Align::Start);
     lobby_card.set_valign(Align::Center);
-    lobby_card.set_margin_start(10);
-    lobby_card.set_size_request(222, -1);
+    lobby_card.set_margin_start(6);
+    lobby_card.set_size_request(192, -1);
 
     let lobby_hdr_row = GtkBox::new(Orientation::Horizontal, 4);
     let lobby_hdr_lbl = Label::new(Some("LOBBY"));
@@ -751,7 +759,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     hover_popup.add_css_class("hover-popup");
     hover_popup.set_halign(Align::Start);
     hover_popup.set_valign(Align::Center);
-    hover_popup.set_margin_start(242);
+    hover_popup.set_margin_start(206);
     hover_popup.set_visible(false);
     hud_overlay.add_overlay(&hover_popup);
 
@@ -1109,6 +1117,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     let poll_ms = state.borrow().config.poll_interval_ms.max(50);
     let mut tick_count: u64 = 0;
     let mut hs_ws_visible = true;
+    // Also remove any extra unintended padding when minion rows are empty
     glib::timeout_add_local(Duration::from_millis(poll_ms), move || {
         tick_count += 1;
         while let Ok(res) = bg_rx.try_recv() {
@@ -1299,7 +1308,10 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             for p in &hud_snap.lobby {
                 let pkey = player_key(p);
                 let is_selected = active_key.as_deref() == Some(pkey.as_str());
-                let thumb_path = state.borrow_mut().art.get_or_fetch(ArtKind::Tile, &p.card_id);
+                let thumb_path = state
+                    .borrow_mut()
+                    .art
+                    .get_or_fetch(ArtKind::Portrait, &p.card_id);
                 let row = make_lobby_row(p, thumb_path.as_deref(), is_selected);
 
                 // Hover enters this hero row -> instantly show their last-seen card board
@@ -1519,20 +1531,32 @@ fn make_lobby_row(
         row.add_css_class("lobby-dead");
     }
 
-    // Small hero portrait thumbnail
-    let thumb = if let Some(path) = thumb_path {
+    // Small square hero portrait thumbnail (can_shrink + Overflow::Hidden prevents GTK4 bloat!)
+    let thumb_wrap = GtkBox::new(Orientation::Horizontal, 0);
+    thumb_wrap.add_css_class("hero-thumb");
+    thumb_wrap.set_size_request(28, 28);
+    thumb_wrap.set_halign(Align::Start);
+    thumb_wrap.set_valign(Align::Center);
+    thumb_wrap.set_hexpand(false);
+    thumb_wrap.set_vexpand(false);
+    thumb_wrap.set_overflow(Overflow::Hidden);
+
+    if let Some(path) = thumb_path {
         let pic = Picture::for_filename(path);
+        pic.set_can_shrink(true);
         pic.set_content_fit(ContentFit::Cover);
-        pic.set_size_request(24, 24);
-        pic.add_css_class("hero-thumb");
-        pic.upcast::<gtk4::Widget>()
+        pic.set_size_request(28, 28);
+        pic.set_hexpand(false);
+        pic.set_vexpand(false);
+        thumb_wrap.append(&pic);
     } else {
         let ph = Label::new(Some(&format!("{}", p.leaderboard_place)));
-        ph.set_size_request(24, 24);
-        ph.add_css_class("hero-thumb");
-        ph.upcast::<gtk4::Widget>()
-    };
-    row.append(&thumb);
+        ph.set_size_request(28, 28);
+        ph.set_hexpand(true);
+        ph.set_vexpand(true);
+        thumb_wrap.append(&ph);
+    }
+    row.append(&thumb_wrap);
 
     let info_col = GtkBox::new(Orientation::Vertical, 0);
     info_col.set_hexpand(true);
@@ -1566,12 +1590,19 @@ fn make_lobby_row(
 
 fn render_hover_board_popup(container: &GtkBox, p: &LobbyPlayer, art: &mut ArtCache) {
     let hdr = GtkBox::new(Orientation::Horizontal, 8);
-    if let Some(hero_path) = art.get_or_fetch(ArtKind::Tile, &p.card_id) {
+    if let Some(hero_path) = art.get_or_fetch(ArtKind::Portrait, &p.card_id) {
+        let wrap = GtkBox::new(Orientation::Horizontal, 0);
+        wrap.add_css_class("hero-thumb");
+        wrap.set_size_request(40, 40);
+        wrap.set_overflow(Overflow::Hidden);
+        wrap.set_hexpand(false);
+        wrap.set_vexpand(false);
         let pic = Picture::for_filename(hero_path);
+        pic.set_can_shrink(true);
         pic.set_content_fit(ContentFit::Cover);
-        pic.set_size_request(44, 34);
-        pic.add_css_class("hero-thumb");
-        hdr.append(&pic);
+        pic.set_size_request(40, 40);
+        wrap.append(&pic);
+        hdr.append(&wrap);
     }
 
     let title_col = GtkBox::new(Orientation::Vertical, 1);
@@ -1637,9 +1668,12 @@ fn make_visual_card(m: &MinionSnapshot, art_path: Option<&std::path::Path>) -> G
     let art_ov = Overlay::new();
     art_ov.add_css_class("hs-card-art-wrap");
     art_ov.set_size_request(96, 80);
+    art_ov.set_overflow(Overflow::Hidden);
+    art_ov.set_vexpand(false);
 
     if let Some(path) = art_path {
         let pic = Picture::for_filename(path);
+        pic.set_can_shrink(true);
         pic.set_content_fit(ContentFit::Cover);
         pic.set_size_request(96, 80);
         art_ov.set_child(Some(&pic));
@@ -1740,16 +1774,23 @@ fn make_tile_minion_row(m: &MinionSnapshot, tile_path: Option<&std::path::Path>)
     if m.is_golden {
         ov.add_css_class("minion-row-golden");
     }
-    ov.set_size_request(245, 28);
+    ov.set_size_request(248, 28);
+    ov.set_overflow(Overflow::Hidden);
+    ov.set_vexpand(false);
 
     if let Some(path) = tile_path {
+        let bg_wrap = GtkBox::new(Orientation::Horizontal, 0);
+        bg_wrap.set_size_request(248, 28);
+        bg_wrap.set_overflow(Overflow::Hidden);
         let pic = Picture::for_filename(path);
+        pic.set_can_shrink(true);
         pic.set_content_fit(ContentFit::Cover);
-        pic.set_size_request(245, 26);
-        ov.set_child(Some(&pic));
+        pic.set_size_request(248, 28);
+        bg_wrap.append(&pic);
+        ov.set_child(Some(&bg_wrap));
     } else {
         let bg = GtkBox::new(Orientation::Horizontal, 0);
-        bg.set_size_request(245, 26);
+        bg.set_size_request(248, 28);
         ov.set_child(Some(&bg));
     }
 
