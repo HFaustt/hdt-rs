@@ -12,6 +12,8 @@ pub struct CombatOdds {
     pub total_damage_delta: i64, // positive = dealt to opponent, negative = taken
     pub max_damage_for: i32,
     pub max_damage_against: i32,
+    #[serde(default)]
+    pub approx: bool,
 }
 
 impl CombatOdds {
@@ -66,10 +68,12 @@ impl CombatOdds {
 
 #[derive(Clone)]
 struct SimMinion {
+    card_id: String,
     atk: i32,
     hp: i32,
     max_hp: i32,
     tech_level: u8,
+    is_golden: bool,
     taunt: bool,
     divine_shield: bool,
     poisonous: bool,
@@ -85,10 +89,12 @@ struct SimMinion {
 impl From<&MinionSnapshot> for SimMinion {
     fn from(m: &MinionSnapshot) -> Self {
         Self {
+            card_id: m.card_id.clone(),
             atk: m.atk.max(0),
             hp: m.health.max(1),
             max_hp: m.health.max(1),
             tech_level: m.tech_level.max(1),
+            is_golden: m.is_golden,
             taunt: m.taunt,
             divine_shield: m.divine_shield,
             poisonous: m.poisonous,
@@ -106,10 +112,12 @@ impl From<&MinionSnapshot> for SimMinion {
 impl SimMinion {
     fn reborn_copy(&self) -> Self {
         Self {
+            card_id: self.card_id.clone(),
             atk: self.atk,
             hp: 1,
             max_hp: self.max_hp,
             tech_level: self.tech_level,
+            is_golden: self.is_golden,
             taunt: self.taunt,
             divine_shield: false,
             poisonous: self.poisonous,
@@ -191,9 +199,14 @@ pub fn simulate_combat_capped(
     iterations: usize,
     seed: u64,
 ) -> CombatOdds {
+    let approx = friendly_board
+        .iter()
+        .chain(opponent_board.iter())
+        .any(has_unmodeled_script);
     let iters = iterations.max(1);
     let mut odds = CombatOdds {
         iterations: iters,
+        approx,
         ..Default::default()
     };
     let mut rng = Rng(seed ^ 0xA5A5_5A5A_1234_5678);
@@ -320,12 +333,22 @@ fn perform_attack(
         attackers[a_idx].stealth = false;
         attackers[a_idx].has_attacked_once = true;
 
+        // Card-specific on-attack hooks
+        let d_atk = defenders[d_idx].atk;
+        if attackers[a_idx].card_id == "BG34_604" || attackers[a_idx].card_id == "BG34_604_G" {
+            let mult = if attackers[a_idx].is_golden || attackers[a_idx].card_id.ends_with("_G") {
+                2
+            } else {
+                1
+            };
+            attackers[a_idx].atk += d_atk * mult;
+        }
+
         let a_atk = attackers[a_idx].atk;
         let a_poison = attackers[a_idx].poisonous;
         let a_venom = attackers[a_idx].venomous;
         let a_cleave = attackers[a_idx].cleave;
 
-        let d_atk = defenders[d_idx].atk;
         let d_poison = defenders[d_idx].poisonous;
         let d_venom = defenders[d_idx].venomous;
 
@@ -376,6 +399,14 @@ fn perform_attack(
         *atk_cursor %= attackers.len();
     }
     true
+}
+
+fn has_unmodeled_script(m: &MinionSnapshot) -> bool {
+    m.deathrattle
+        || m.name.contains("Timewarped")
+        || m.card_id.contains("Giant_")
+        || m.card_id == "BG36_099"
+        || m.card_id == "BG36_099_G"
 }
 
 fn choose_defender(defenders: &[SimMinion], rng: &mut Rng) -> Option<usize> {

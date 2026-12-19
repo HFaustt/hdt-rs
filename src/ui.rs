@@ -567,6 +567,7 @@ fn preview_snapshot() -> UiSnapshot {
             total_damage_delta: 10800,
             max_damage_for: 19,
             max_damage_against: 14,
+            approx: false,
         }),
         last_opponent_seen_turn: Some(7),
         available_tribes: vec![
@@ -1731,6 +1732,9 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             }
             if odds.lethal_against > 0 {
                 meta.push_str(&format!("  ·  Die {:.0}%", odds.lethal_against_pct()));
+            }
+            if odds.approx {
+                meta.push_str("  ·  ≈ stats-only");
             }
             odds_meta_lbl.set_text(&meta);
             *odds_ratios.borrow_mut() = (odds.win_pct(), odds.tie_pct(), odds.loss_pct());
