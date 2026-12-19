@@ -351,6 +351,21 @@ impl Default for UiSnapshot {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct CombatSimJob {
+    pub seq: u64,
+    pub friendly: Vec<MinionSnapshot>,
+    pub opponent: Vec<MinionSnapshot>,
+    pub friendly_tier: u8,
+    pub opponent_tier: u8,
+    pub friendly_hp: i32,
+    pub opponent_hp: i32,
+    pub turn: u32,
+    pub damage_cap: Option<i32>,
+    pub is_duos: bool,
+    pub available_races: Vec<String>,
+}
+
 pub struct GameTracker {
     pub scene_mode: String,
     pub is_battlegrounds: bool,
@@ -380,7 +395,9 @@ pub struct GameTracker {
     combat_opponent_hero_id: Option<i32>,
     current_friendly_board: Vec<MinionSnapshot>,
     current_opponent_board: Vec<MinionSnapshot>,
-    last_combat_odds: Option<CombatOdds>,
+    pub last_combat_odds: Option<CombatOdds>,
+    pub pending_bobs_buddy_job: Option<CombatSimJob>,
+    sim_seq: u64,
     last_opponent_seen_turn: Option<u32>,
     match_recorded: bool,
 
@@ -416,6 +433,8 @@ impl GameTracker {
             current_friendly_board: Vec::new(),
             current_opponent_board: Vec::new(),
             last_combat_odds: None,
+            pending_bobs_buddy_job: None,
+            sim_seq: 0,
             last_opponent_seen_turn: None,
             match_recorded: false,
             sim_iterations,
@@ -441,6 +460,7 @@ impl GameTracker {
         self.current_friendly_board.clear();
         self.current_opponent_board.clear();
         self.last_combat_odds = None;
+        self.pending_bobs_buddy_job = None;
         self.last_opponent_seen_turn = None;
         self.match_recorded = false;
         self.is_battlegrounds = self.scene_mode == "BACON";
@@ -923,6 +943,38 @@ impl GameTracker {
             odds.loss_pct()
         );
         self.last_combat_odds = Some(odds);
+
+        // Queue exact Bob's Buddy DLL simulation job for background native dotnet bridge
+        self.sim_seq += 1;
+        let mut races: Vec<String> = self.available_tribes.iter().cloned().collect();
+        races.sort();
+        self.pending_bobs_buddy_job = Some(CombatSimJob {
+            seq: self.sim_seq,
+            friendly,
+            opponent,
+            friendly_tier: local_tier,
+            opponent_tier: opp_tier,
+            friendly_hp: local_hp,
+            opponent_hp: opp_hp,
+            turn: self.turn,
+            damage_cap: self.damage_cap,
+            is_duos: self.is_duos,
+            available_races: races,
+        });
+    }
+
+    pub fn apply_external_odds(&mut self, seq: u64, odds: CombatOdds) {
+        if seq == self.sim_seq {
+            self.status_message = format!(
+                "Turn {} — W {:.1}% / T {:.1}% / L {:.1}% ({})",
+                self.turn,
+                odds.win_pct(),
+                odds.tie_pct(),
+                odds.loss_pct(),
+                odds.engine
+            );
+            self.last_combat_odds = Some(odds);
+        }
     }
 
     fn local_hero_entity(&self) -> Option<&Entity> {

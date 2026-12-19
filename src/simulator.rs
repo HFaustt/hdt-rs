@@ -14,6 +14,8 @@ pub struct CombatOdds {
     pub max_damage_against: i32,
     #[serde(default)]
     pub approx: bool,
+    #[serde(default)]
+    pub engine: String,
 }
 
 impl CombatOdds {
@@ -207,6 +209,7 @@ pub fn simulate_combat_capped(
     let mut odds = CombatOdds {
         iterations: iters,
         approx,
+        engine: "Rust".to_string(),
         ..Default::default()
     };
     let mut rng = Rng(seed ^ 0xA5A5_5A5A_1234_5678);

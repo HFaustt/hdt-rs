@@ -1,4 +1,5 @@
 mod art_cache;
+mod bobs_buddy;
 mod card_defs;
 mod config;
 mod history;

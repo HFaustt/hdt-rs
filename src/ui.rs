@@ -1,11 +1,14 @@
 use crate::art_cache::{ArtCache, ArtKind};
+use crate::bobs_buddy::BobsBuddyClient;
 use crate::card_defs::{race_short, CardDb, CardInfo};
 use crate::config::{
     ensure_hearthstone_log_configs, logs_dir_size_bytes, AppConfig, OverlayTheme,
 };
 use crate::history::{CompletedMatch, MatchHistory};
 use crate::simulator::CombatOdds;
-use crate::state::{BgPhase, GameTracker, LobbyPlayer, LogTailer, MinionSnapshot, UiSnapshot};
+use crate::state::{
+    BgPhase, CombatSimJob, GameTracker, LobbyPlayer, LogTailer, MinionSnapshot, UiSnapshot,
+};
 use gtk4::cairo;
 use gtk4::gdk;
 use gtk4::gdk_pixbuf::Pixbuf;
@@ -568,6 +571,7 @@ fn preview_snapshot() -> UiSnapshot {
             max_damage_for: 19,
             max_damage_against: 14,
             approx: false,
+            engine: "Bob's Buddy".into(),
         }),
         last_opponent_seen_turn: Some(7),
         available_tribes: vec![
@@ -1314,7 +1318,12 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     btn_row.append(&fetch_btn);
 
     let diag_lbl = Label::new(Some(&format!(
-        "Cards: {init_cards_info}\nLog config: {init_log_cfg_status}\nLogs dir: {} ({:.1} MB)\nLayer-shell: {} · Art cache: ~/.local/share/hdt-rs/art/",
+        "Cards: {init_cards_info}\nBob's Buddy DLL bridge: {}\nLog config: {init_log_cfg_status}\nLogs dir: {} ({:.1} MB)\nLayer-shell: {} · Art cache: ~/.local/share/hdt-rs/art/",
+        if BobsBuddyClient::is_available() {
+            "Ready (native dotnet)"
+        } else {
+            "Not found (using Rust fallback)"
+        },
         state.borrow().config.hearthstone_logs_dir.display(),
         logs_dir_size_bytes(&state.borrow().config.hearthstone_logs_dir) as f64 / (1024.0 * 1024.0),
         gtk4_layer_shell::is_supported()
@@ -1553,12 +1562,51 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         });
     }
 
+    // Dedicated background thread hosting the persistent native `dotnet BobsBuddyBridge.exe`
+    let (bb_tx, bb_rx) = mpsc::channel::<(CombatSimJob, usize)>();
+    let (bb_res_tx, bb_res_rx) = mpsc::channel::<(u64, CombatOdds)>();
+    if BobsBuddyClient::is_available() {
+        thread::spawn(move || {
+            let mut client = BobsBuddyClient::new();
+            for (job, iters) in bb_rx {
+                if let Ok(odds) = client.simulate(
+                    &job.friendly,
+                    &job.opponent,
+                    job.friendly_tier,
+                    job.opponent_tier,
+                    job.friendly_hp,
+                    job.opponent_hp,
+                    job.turn,
+                    job.damage_cap,
+                    job.is_duos,
+                    &job.available_races,
+                    iters.max(2000),
+                    1800,
+                ) {
+                    let _ = bb_res_tx.send((job.seq, odds));
+                }
+            }
+        });
+    }
+
     // --- Main GTK Poll Loop (100ms) ---
     let poll_ms = state.borrow().config.poll_interval_ms.max(50);
     let mut tick_count: u64 = 0;
     let mut hs_ws_visible = true;
     glib::timeout_add_local(Duration::from_millis(poll_ms), move || {
         tick_count += 1;
+
+        while let Ok((seq, odds)) = bb_res_rx.try_recv() {
+            let mut s = state.borrow_mut();
+            let SharedAppState {
+                tracker,
+                db,
+                last_snapshot,
+                ..
+            } = &mut *s;
+            tracker.apply_external_odds(seq, odds);
+            *last_snapshot = tracker.snapshot(db);
+        }
 
         while let Ok(res) = bg_rx.try_recv() {
             match res {
@@ -1680,6 +1728,9 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 ..
             } = &mut *s;
             let did_change = tailer.poll(tracker, db, history);
+            if let Some(job) = tracker.pending_bobs_buddy_job.take() {
+                let _ = bb_tx.send((job, tracker.sim_iterations.max(4000)));
+            }
             if did_change || tick_count == 1 {
                 *last_snapshot = tracker.snapshot(db);
             }
@@ -1733,7 +1784,9 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             if odds.lethal_against > 0 {
                 meta.push_str(&format!("  ·  Die {:.0}%", odds.lethal_against_pct()));
             }
-            if odds.approx {
+            if odds.engine == "Bob's Buddy" {
+                meta.push_str(&format!("  ·  BB ({})", odds.iterations));
+            } else if odds.approx {
                 meta.push_str("  ·  ≈ stats-only");
             }
             odds_meta_lbl.set_text(&meta);
