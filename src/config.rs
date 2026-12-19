@@ -16,6 +16,10 @@ impl Default for OverlayPosition {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
     pub hearthstone_dir: PathBuf,
@@ -29,6 +33,14 @@ pub struct AppConfig {
     pub auto_manage_log_config: bool,
     pub auto_fetch_cards: bool,
     pub show_lobby_in_overlay: bool,
+    #[serde(default = "default_true")]
+    pub show_opponent_board_hud: bool,
+    #[serde(default = "default_true")]
+    pub show_friendly_board_hud: bool,
+    #[serde(default = "default_true")]
+    pub show_turn_timer: bool,
+    #[serde(default = "default_true")]
+    pub only_show_over_hearthstone: bool,
     pub poll_interval_ms: u64,
 }
 
@@ -57,6 +69,10 @@ impl Default for AppConfig {
             auto_manage_log_config: true,
             auto_fetch_cards: true,
             show_lobby_in_overlay: true,
+            show_opponent_board_hud: true,
+            show_friendly_board_hud: true,
+            show_turn_timer: true,
+            only_show_over_hearthstone: true,
             poll_interval_ms: 100,
         }
     }

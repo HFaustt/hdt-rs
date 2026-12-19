@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BgPhase {
@@ -300,6 +300,7 @@ pub struct UiSnapshot {
     pub is_battlegrounds: bool,
     pub is_duos: bool,
     pub phase: BgPhase,
+    pub phase_elapsed_secs: u64,
     pub turn: u32,
     pub local_hero_name: String,
     pub local_hp: i32,
@@ -323,6 +324,7 @@ impl Default for UiSnapshot {
             is_battlegrounds: false,
             is_duos: false,
             phase: BgPhase::Menu,
+            phase_elapsed_secs: 0,
             turn: 0,
             local_hero_name: String::new(),
             local_hp: 0,
@@ -346,6 +348,7 @@ pub struct GameTracker {
     pub is_battlegrounds: bool,
     pub is_duos: bool,
     pub phase: BgPhase,
+    pub phase_started_at: Option<Instant>,
     pub turn: u32,
     pub lines_parsed: u64,
     pub active_log_session: String,
@@ -382,6 +385,7 @@ impl GameTracker {
             is_battlegrounds: false,
             is_duos: false,
             phase: BgPhase::Menu,
+            phase_started_at: None,
             turn: 0,
             lines_parsed: 0,
             active_log_session: String::new(),
@@ -429,6 +433,7 @@ impl GameTracker {
         self.is_duos = false;
         self.turn = 0;
         self.phase = BgPhase::Mulligan;
+        self.phase_started_at = Some(Instant::now());
         self.status_message = "Match started".into();
     }
 
@@ -717,6 +722,7 @@ impl GameTracker {
                 "BOARD_VISUAL_STATE" => {
                     if num == 2 {
                         self.phase = BgPhase::Combat;
+                        self.phase_started_at = Some(Instant::now());
                         self.combat_snapshotted_this_turn = false;
                         self.combat_opponent_hero_id = None;
                         self.status_message = format!("Turn {} — Combat", self.turn);
@@ -727,25 +733,32 @@ impl GameTracker {
                         }
                         if self.phase != BgPhase::GameOver {
                             self.phase = BgPhase::Recruit;
+                            self.phase_started_at = Some(Instant::now());
                             self.status_message = format!("Turn {} — Recruit", self.turn);
                         }
                     }
                 }
                 "BACON_IN_COMBAT_PHASE" => {
                     if num == 1 {
+                        if self.phase != BgPhase::Combat {
+                            self.phase_started_at = Some(Instant::now());
+                        }
                         self.phase = BgPhase::Combat;
                         self.combat_snapshotted_this_turn = false;
                     } else if num == 0 && self.phase == BgPhase::Combat {
                         self.phase = BgPhase::Recruit;
+                        self.phase_started_at = Some(Instant::now());
                     }
                 }
                 "STEP" => match value {
                     "BEGIN_MULLIGAN" => {
                         self.phase = BgPhase::Mulligan;
+                        self.phase_started_at = Some(Instant::now());
                         self.status_message = "Selecting hero...".into();
                     }
                     "MAIN_ACTION" if self.phase == BgPhase::Mulligan => {
                         self.phase = BgPhase::Recruit;
+                        self.phase_started_at = Some(Instant::now());
                         self.status_message = "Turn 1 — Recruit".into();
                     }
                     "FINAL_GAMEOVER" => {
@@ -1063,6 +1076,10 @@ impl GameTracker {
             is_battlegrounds: self.is_battlegrounds,
             is_duos: self.is_duos,
             phase: self.phase,
+            phase_elapsed_secs: self
+                .phase_started_at
+                .map(|t| t.elapsed().as_secs())
+                .unwrap_or(0),
             turn: self.turn,
             local_hero_name,
             local_hp,
