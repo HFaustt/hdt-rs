@@ -6,12 +6,13 @@ use crate::simulator::CombatOdds;
 use crate::state::{BgPhase, GameTracker, LobbyPlayer, LogTailer, MinionSnapshot, UiSnapshot};
 use gtk4::cairo;
 use gtk4::gdk;
+use gtk4::gdk_pixbuf::Pixbuf;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, ContentFit,
-    CssProvider, DrawingArea, EventControllerMotion, GestureClick, Label, Orientation, Overflow,
-    Overlay, Picture, Scale, ScrolledWindow, SpinButton, Stack, StackSwitcher,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, CssProvider,
+    DrawingArea, EventControllerMotion, GestureClick, Label, Orientation, Overlay, Scale,
+    ScrolledWindow, SpinButton, Stack, StackSwitcher,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use std::cell::RefCell;
@@ -321,15 +322,19 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
         art_dirty: false,
     }));
 
+    let built = Rc::new(RefCell::new(false));
     app.connect_activate(move |app| {
-        if let Some(existing) = app
-            .windows()
-            .into_iter()
-            .find(|w| w.title().as_deref() == Some("hdt-rs — Battlegrounds Companion"))
-        {
-            existing.present();
+        if *built.borrow() {
+            if let Some(existing) = app
+                .windows()
+                .into_iter()
+                .find(|w| w.title().as_deref() == Some("hdt-rs — Battlegrounds Companion"))
+            {
+                existing.present();
+            }
             return;
         }
+        *built.borrow_mut() = true;
         load_css();
         build_windows(app, Rc::clone(&state));
     });
@@ -1287,15 +1292,19 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         // --- ZONE 4: Invisible Hover Hitboxes Aligned Over Hearthstone's Own 8 Portraits ---
         let ow = overlay_win.width() as f64;
         let oh = overlay_win.height() as f64;
+        let col_frac_x = 0.092;
+        let col_frac_y = 0.175;
+        let col_frac_w = 0.048;
+        let col_frac_h = 0.675;
         if ow > 200.0 && oh > 200.0 {
-            let col_x = (ow * 0.075).round() as i32;
-            let col_y = (oh * 0.162).round() as i32;
-            let col_w = (ow * 0.058).round().max(64.0) as i32;
-            let col_h = (oh * 0.618).round().max(320.0) as i32;
+            let col_x = (ow * col_frac_x).round() as i32;
+            let col_y = (oh * col_frac_y).round() as i32;
+            let col_w = (ow * col_frac_w).round().max(60.0) as i32;
+            let col_h = (oh * col_frac_h).round().max(320.0) as i32;
             portrait_col.set_margin_start(col_x);
             portrait_col.set_margin_top(col_y);
             portrait_col.set_size_request(col_w, col_h);
-            hover_popup.set_margin_start(col_x + col_w + 14);
+            hover_popup.set_margin_start(col_x + col_w + 12);
         }
 
         if is_preview {
@@ -1330,7 +1339,9 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         if show_portrait_layer && lobby_sig != state.borrow().last_lobby_sig {
             state.borrow_mut().last_lobby_sig = lobby_sig;
             clear_children(&lobby_box);
-            let slot_h = (overlay_win.height() as f64 * 0.618 / 8.0).round().max(40.0) as i32;
+            let slot_h = (overlay_win.height() as f64 * col_frac_h / 8.0)
+                .round()
+                .max(40.0) as i32;
             for idx in 0..8 {
                 let maybe_p = hud_snap.lobby.get(idx);
                 let slot = Overlay::new();
@@ -1571,22 +1582,76 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     });
 }
 
+fn make_cropped_art(
+    path: Option<&std::path::Path>,
+    width: i32,
+    height: i32,
+    radius: f64,
+    placeholder_text: &str,
+) -> DrawingArea {
+    let area = DrawingArea::new();
+    area.set_content_width(width);
+    area.set_content_height(height);
+    area.set_hexpand(false);
+    area.set_vexpand(false);
+    let pixbuf = path.and_then(|p| Pixbuf::from_file(p).ok());
+    let ph = placeholder_text.to_string();
+
+    area.set_draw_func(move |_, cr, w, h| {
+        let wf = w as f64;
+        let hf = h as f64;
+        // Rounded rectangle clip
+        let r = radius.min(wf / 2.0).min(hf / 2.0);
+        if r > 0.0 {
+            let deg = std::f64::consts::PI / 180.0;
+            cr.new_sub_path();
+            cr.arc(wf - r, r, r, -90.0 * deg, 0.0);
+            cr.arc(wf - r, hf - r, r, 0.0, 90.0 * deg);
+            cr.arc(r, hf - r, r, 90.0 * deg, 180.0 * deg);
+            cr.arc(r, r, r, 180.0 * deg, 270.0 * deg);
+            cr.close_path();
+            cr.clip();
+        }
+
+        if let Some(ref pb) = pixbuf {
+            let pw = pb.width() as f64;
+            let ph_px = pb.height() as f64;
+            if pw > 0.0 && ph_px > 0.0 {
+                // Trim slight white padding margins present in HearthstoneJSON 256x JPEGs
+                let scale = (wf / pw).max(hf / ph_px) * 1.12;
+                let dx = (wf - pw * scale) / 2.0;
+                let dy = (hf - ph_px * scale) / 2.0;
+                cr.save().ok();
+                cr.translate(dx, dy);
+                cr.scale(scale, scale);
+                cr.set_source_pixbuf(pb, 0.0, 0.0);
+                let _ = cr.paint();
+                cr.restore().ok();
+                return;
+            }
+        }
+
+        // Fallback dark background
+        cr.set_source_rgba(0.08, 0.10, 0.16, 0.92);
+        cr.rectangle(0.0, 0.0, wf, hf);
+        let _ = cr.fill();
+        if !ph.is_empty() {
+            cr.set_source_rgba(0.58, 0.64, 0.72, 0.9);
+            cr.set_font_size(12.0);
+            if let Ok(ext) = cr.text_extents(&ph) {
+                cr.move_to((wf - ext.width()) / 2.0, (hf + ext.height()) / 2.0);
+                let _ = cr.show_text(&ph);
+            }
+        }
+    });
+    area
+}
+
 fn render_hover_board_popup(container: &GtkBox, p: &LobbyPlayer, art: &mut ArtCache) {
     let hdr = GtkBox::new(Orientation::Horizontal, 8);
-    if let Some(hero_path) = art.get_or_fetch(ArtKind::Portrait, &p.card_id) {
-        let wrap = GtkBox::new(Orientation::Horizontal, 0);
-        wrap.add_css_class("hero-thumb");
-        wrap.set_size_request(40, 40);
-        wrap.set_overflow(Overflow::Hidden);
-        wrap.set_hexpand(false);
-        wrap.set_vexpand(false);
-        let pic = Picture::for_filename(hero_path);
-        pic.set_can_shrink(true);
-        pic.set_content_fit(ContentFit::Cover);
-        pic.set_size_request(40, 40);
-        wrap.append(&pic);
-        hdr.append(&wrap);
-    }
+    let hero_path = art.get_or_fetch(ArtKind::Portrait, &p.card_id);
+    let avatar = make_cropped_art(hero_path.as_deref(), 36, 36, 6.0, "?");
+    hdr.append(&avatar);
 
     let title_col = GtkBox::new(Orientation::Vertical, 1);
     title_col.set_hexpand(true);
@@ -1625,7 +1690,7 @@ fn render_hover_board_popup(container: &GtkBox, p: &LobbyPlayer, art: &mut ArtCa
         return;
     }
 
-    let cards_row = GtkBox::new(Orientation::Horizontal, 6);
+    let cards_row = GtkBox::new(Orientation::Horizontal, 5);
     for m in &p.last_seen_board {
         let art_path = art.get_or_fetch(ArtKind::Portrait, &m.card_id);
         cards_row.append(&make_visual_card(m, art_path.as_deref()));
@@ -1645,52 +1710,40 @@ fn make_visual_card(m: &MinionSnapshot, art_path: Option<&std::path::Path>) -> G
     if m.taunt {
         card.add_css_class("hs-card-taunt");
     }
-    card.set_size_request(94, 130);
+    card.set_size_request(92, 122);
+    card.set_hexpand(false);
+    card.set_vexpand(false);
 
-    // Artwork overlay with Tavern Tier star pip at top-left
+    // Exact-sized DrawingArea artwork (never inflates to 256x256!)
     let art_ov = Overlay::new();
     art_ov.add_css_class("hs-card-art-wrap");
-    art_ov.set_size_request(86, 68);
-    art_ov.set_overflow(Overflow::Hidden);
-    art_ov.set_vexpand(false);
-
-    if let Some(path) = art_path {
-        let pic = Picture::for_filename(path);
-        pic.set_can_shrink(true);
-        pic.set_content_fit(ContentFit::Cover);
-        pic.set_size_request(86, 68);
-        art_ov.set_child(Some(&pic));
-    } else {
-        let ph = Label::new(Some("?"));
-        ph.add_css_class("hud-muted");
-        ph.set_size_request(86, 68);
-        art_ov.set_child(Some(&ph));
-    }
+    let art_img = make_cropped_art(art_path, 84, 60, 5.0, "?");
+    art_ov.set_child(Some(&art_img));
 
     let tier_pip = Label::new(Some(&format!("★{}", m.tech_level)));
     tier_pip.add_css_class("hs-tier-pip");
     tier_pip.set_halign(Align::Start);
     tier_pip.set_valign(Align::Start);
-    tier_pip.set_margin_top(3);
-    tier_pip.set_margin_start(3);
+    tier_pip.set_margin_top(2);
+    tier_pip.set_margin_start(2);
     art_ov.add_overlay(&tier_pip);
 
     if m.is_golden {
-        let g = Label::new(Some("GOLDEN"));
+        let g = Label::new(Some("G"));
         g.add_css_class("hs-tier-pip");
         g.set_halign(Align::End);
         g.set_valign(Align::Start);
-        g.set_margin_top(3);
-        g.set_margin_end(3);
+        g.set_margin_top(2);
+        g.set_margin_end(2);
         art_ov.add_overlay(&g);
     }
 
     card.append(&art_ov);
 
     // Name plate
-    let name = Label::new(Some(&truncate(&m.name, 14)));
+    let name = Label::new(Some(&truncate(&m.name, 13)));
     name.add_css_class("hs-card-name");
-    name.set_max_width_chars(13);
+    name.set_max_width_chars(12);
     card.append(&name);
 
     // Keyword badges row
@@ -1699,7 +1752,7 @@ fn make_visual_card(m: &MinionSnapshot, art_path: Option<&std::path::Path>) -> G
     kw_row.set_vexpand(true);
     let mut kws = Vec::new();
     if m.taunt {
-        kws.push("TAUNT");
+        kws.push("T");
     }
     if m.divine_shield {
         kws.push("DS");
@@ -1757,25 +1810,11 @@ fn make_tile_minion_row(m: &MinionSnapshot, tile_path: Option<&std::path::Path>)
     if m.is_golden {
         ov.add_css_class("minion-row-golden");
     }
-    ov.set_size_request(226, 26);
-    ov.set_overflow(Overflow::Hidden);
     ov.set_vexpand(false);
 
-    if let Some(path) = tile_path {
-        let bg_wrap = GtkBox::new(Orientation::Horizontal, 0);
-        bg_wrap.set_size_request(226, 26);
-        bg_wrap.set_overflow(Overflow::Hidden);
-        let pic = Picture::for_filename(path);
-        pic.set_can_shrink(true);
-        pic.set_content_fit(ContentFit::Cover);
-        pic.set_size_request(226, 26);
-        bg_wrap.append(&pic);
-        ov.set_child(Some(&bg_wrap));
-    } else {
-        let bg = GtkBox::new(Orientation::Horizontal, 0);
-        bg.set_size_request(226, 26);
-        ov.set_child(Some(&bg));
-    }
+    // Exact 226x26 DrawingArea tile art — never expands to 256x59!
+    let bg = make_cropped_art(tile_path, 226, 26, 4.0, "");
+    ov.set_child(Some(&bg));
 
     let fg = GtkBox::new(Orientation::Horizontal, 5);
     fg.add_css_class("minion-scrim");
