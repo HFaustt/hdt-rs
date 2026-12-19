@@ -41,6 +41,8 @@ pub struct AppConfig {
     pub show_turn_timer: bool,
     #[serde(default = "default_true")]
     pub only_show_over_hearthstone: bool,
+    #[serde(default = "default_true")]
+    pub interactive_lobby_hover: bool,
     pub poll_interval_ms: u64,
 }
 
@@ -73,6 +75,7 @@ impl Default for AppConfig {
             show_friendly_board_hud: true,
             show_turn_timer: true,
             only_show_over_hearthstone: true,
+            interactive_lobby_hover: true,
             poll_interval_ms: 100,
         }
     }

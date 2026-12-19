@@ -1,3 +1,4 @@
+mod art_cache;
 mod card_defs;
 mod config;
 mod history;

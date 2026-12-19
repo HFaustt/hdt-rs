@@ -1,3 +1,4 @@
+use crate::art_cache::{ArtCache, ArtKind};
 use crate::card_defs::CardDb;
 use crate::config::{ensure_hearthstone_log_configs, logs_dir_size_bytes, AppConfig};
 use crate::history::MatchHistory;
@@ -8,9 +9,9 @@ use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, CssProvider,
-    DrawingArea, Label, Orientation, Overlay, Scale, ScrolledWindow, SpinButton, Stack,
-    StackSwitcher,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, ContentFit,
+    CssProvider, DrawingArea, EventControllerMotion, GestureClick, Label, Orientation, Overlay,
+    Picture, Scale, ScrolledWindow, SpinButton, Stack, StackSwitcher,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use std::cell::RefCell;
@@ -27,10 +28,10 @@ window.overlay-win {
     background-color: transparent;
 }
 .hud-panel {
-    background-color: rgba(14, 17, 26, 0.84);
+    background-color: rgba(14, 17, 26, 0.86);
     border: 1px solid rgba(148, 163, 184, 0.28);
     border-radius: 10px;
-    padding: 7px 11px;
+    padding: 7px 10px;
     color: #e6ebf5;
     font-family: "JetBrains Mono", "Inter", monospace;
 }
@@ -43,7 +44,7 @@ window.overlay-win {
     font-family: "JetBrains Mono", "Inter", monospace;
 }
 .hud-pill {
-    background-color: rgba(14, 17, 26, 0.82);
+    background-color: rgba(14, 17, 26, 0.84);
     border: 1px solid rgba(148, 163, 184, 0.26);
     border-radius: 9px;
     padding: 5px 10px;
@@ -51,13 +52,89 @@ window.overlay-win {
     font-family: "JetBrains Mono", "Inter", monospace;
 }
 .hud-micro {
-    background-color: rgba(14, 17, 26, 0.62);
+    background-color: rgba(14, 17, 26, 0.64);
     border: 1px solid rgba(148, 163, 184, 0.18);
     border-radius: 6px;
     padding: 2px 7px;
     font-size: 10px;
     color: #94a3b8;
     font-family: "JetBrains Mono", "Inter", monospace;
+}
+.hover-popup {
+    background-color: rgba(11, 14, 22, 0.95);
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    border-radius: 14px;
+    padding: 10px 12px;
+    color: #f1f5f9;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+    font-family: "JetBrains Mono", "Inter", monospace;
+}
+.hs-card {
+    background: linear-gradient(180deg, #1f2536 0%, #111520 100%);
+    border: 2px solid #475569;
+    border-radius: 10px;
+    padding: 3px;
+}
+.hs-card-golden {
+    border: 2px solid #fbbf24;
+    background: linear-gradient(180deg, #3b2d0a 0%, #1b1608 100%);
+    box-shadow: 0 0 10px rgba(251, 191, 36, 0.45);
+}
+.hs-card-ds {
+    box-shadow: 0 0 10px rgba(56, 189, 248, 0.65);
+}
+.hs-card-taunt {
+    border-color: #cbd5e1;
+    border-width: 3px;
+}
+.hs-card-art-wrap {
+    border-radius: 7px;
+    background-color: #0b0e17;
+    overflow: hidden;
+}
+.hs-card-name {
+    background-color: rgba(15, 23, 42, 0.92);
+    border-radius: 4px;
+    padding: 2px 3px;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: #f8fafc;
+}
+.hs-stat-atk {
+    background-color: #d97706;
+    border: 1.5px solid #fef3c7;
+    border-radius: 999px;
+    color: #ffffff;
+    font-weight: 800;
+    font-size: 11px;
+    padding: 1px 6px;
+}
+.hs-stat-hp {
+    background-color: #b91c1c;
+    border: 1.5px solid #fecaca;
+    border-radius: 999px;
+    color: #ffffff;
+    font-weight: 800;
+    font-size: 11px;
+    padding: 1px 6px;
+}
+.hs-tier-pip {
+    background-color: rgba(245, 158, 11, 0.92);
+    border: 1px solid #fef3c7;
+    border-radius: 999px;
+    color: #1c1917;
+    font-weight: 800;
+    font-size: 9.5px;
+    padding: 0px 5px;
+}
+.hs-kw-pill {
+    background-color: rgba(59, 130, 246, 0.30);
+    border: 1px solid rgba(147, 197, 253, 0.40);
+    border-radius: 4px;
+    color: #dbeafe;
+    font-size: 8.5px;
+    font-weight: 700;
+    padding: 0px 3px;
 }
 .hud-title {
     font-weight: 700;
@@ -104,21 +181,30 @@ window.overlay-win {
     margin-bottom: 3px;
 }
 .minion-row {
-    background-color: rgba(30, 36, 52, 0.78);
-    border-radius: 5px;
+    background-color: rgba(24, 30, 44, 0.88);
+    border: 1px solid rgba(148, 163, 184, 0.20);
+    border-radius: 6px;
     padding: 2px 6px;
     margin-bottom: 2px;
     font-size: 11px;
 }
-.minion-chip {
-    background-color: rgba(30, 36, 52, 0.80);
-    border: 1px solid rgba(148, 163, 184, 0.20);
+.minion-row-golden {
+    border-color: rgba(251, 191, 36, 0.60);
+}
+.minion-scrim {
+    background: linear-gradient(90deg, rgba(12, 15, 24, 0.92) 0%, rgba(12, 15, 24, 0.68) 60%, rgba(12, 15, 24, 0.88) 100%);
     border-radius: 5px;
+    padding: 2px 5px;
+}
+.minion-chip {
+    background-color: rgba(30, 36, 52, 0.82);
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    border-radius: 6px;
     padding: 2px 6px;
     font-size: 10.5px;
 }
 .tier-badge {
-    background-color: rgba(245, 158, 11, 0.26);
+    background-color: rgba(245, 158, 11, 0.28);
     color: #fde68a;
     border-radius: 4px;
     padding: 0px 4px;
@@ -126,7 +212,7 @@ window.overlay-win {
     font-weight: 700;
 }
 .seen-badge {
-    background-color: rgba(56, 189, 248, 0.18);
+    background-color: rgba(56, 189, 248, 0.22);
     color: #7dd3fc;
     border-radius: 4px;
     padding: 0px 3px;
@@ -139,26 +225,40 @@ window.overlay-win {
     font-weight: 600;
 }
 .lobby-row {
-    padding: 2px 5px;
-    border-radius: 4px;
+    padding: 3px 5px;
+    border-radius: 6px;
     font-size: 10.5px;
-    margin-bottom: 1px;
+    margin-bottom: 2px;
+    border: 1px solid transparent;
+    transition: background-color 120ms ease;
+}
+.lobby-row:hover {
+    background-color: rgba(245, 158, 11, 0.24);
+    border-color: rgba(251, 191, 36, 0.55);
 }
 .lobby-local {
-    background-color: rgba(59, 130, 246, 0.28);
-    border: 1px solid rgba(96, 165, 250, 0.40);
+    background-color: rgba(59, 130, 246, 0.24);
+    border-color: rgba(96, 165, 250, 0.42);
 }
 .lobby-next {
-    background-color: rgba(239, 68, 68, 0.28);
-    border: 1px solid rgba(248, 113, 113, 0.42);
+    background-color: rgba(239, 68, 68, 0.24);
+    border-color: rgba(248, 113, 113, 0.45);
+}
+.lobby-selected {
+    background-color: rgba(245, 158, 11, 0.30);
+    border-color: rgba(251, 191, 36, 0.72);
 }
 .lobby-dead {
-    color: #64748b;
+    opacity: 0.52;
 }
 .stat-card {
     background-color: alpha(currentColor, 0.06);
     border-radius: 8px;
     padding: 8px 12px;
+}
+.hero-thumb {
+    border-radius: 5px;
+    background-color: #1e293b;
 }
 "#;
 
@@ -168,9 +268,17 @@ struct SharedAppState {
     tracker: GameTracker,
     tailer: LogTailer,
     history: MatchHistory,
+    art: ArtCache,
     last_snapshot: UiSnapshot,
     preview_mode: bool,
     overlay_user_visible: bool,
+    hovered_player_key: Option<String>,
+    pinned_player_key: Option<String>,
+    last_lobby_sig: String,
+    last_opp_sig: String,
+    last_friendly_sig: String,
+    last_popup_sig: String,
+    art_dirty: bool,
 }
 
 enum BgResult {
@@ -186,9 +294,17 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
         config,
         db,
         history,
+        art: ArtCache::new(),
         last_snapshot: UiSnapshot::default(),
         preview_mode: false,
         overlay_user_visible: true,
+        hovered_player_key: None,
+        pinned_player_key: None,
+        last_lobby_sig: String::new(),
+        last_opp_sig: String::new(),
+        last_friendly_sig: String::new(),
+        last_popup_sig: String::new(),
+        art_dirty: false,
     }));
 
     app.connect_activate(move |app| {
@@ -211,21 +327,38 @@ fn load_css() {
     }
 }
 
-fn apply_click_through(win: &ApplicationWindow, click_through: bool) {
-    if let Some(surface) = win.surface() {
-        if click_through {
-            let empty = cairo::Region::create();
-            surface.set_input_region(Some(&empty));
-        } else {
-            let rect = cairo::RectangleInt::new(0, 0, win.width().max(1), win.height().max(1));
-            let full = cairo::Region::create_rectangle(&rect);
-            surface.set_input_region(Some(&full));
+/// Sets Wayland input region so Hearthstone stays 100% click-through EVERYWHERE
+/// except the interactive Lobby Leaderboard card on the left edge (when enabled).
+fn update_input_region(
+    win: &ApplicationWindow,
+    lobby_card: &GtkBox,
+    click_through: bool,
+    interactive_hover: bool,
+) {
+    let Some(surface) = win.surface() else {
+        return;
+    };
+    if !click_through {
+        let rect = cairo::RectangleInt::new(0, 0, win.width().max(1), win.height().max(1));
+        let full = cairo::Region::create_rectangle(&rect);
+        surface.set_input_region(Some(&full));
+        return;
+    }
+    let region = cairo::Region::create();
+    if interactive_hover && lobby_card.is_visible() {
+        if let Some(bounds) = lobby_card.compute_bounds(win) {
+            let rect = cairo::RectangleInt::new(
+                bounds.x().floor() as i32,
+                bounds.y().floor() as i32,
+                bounds.width().ceil().max(1.0) as i32,
+                bounds.height().ceil().max(1.0) as i32,
+            );
+            let _ = region.union_rectangle(&rect);
         }
     }
+    surface.set_input_region(Some(&region));
 }
 
-/// Checks via `hyprctl` whether a `hearthstone.exe` window is on the currently active workspace.
-/// Returns `true` if Hyprland isn't available (safe fallback on other compositors).
 fn is_hearthstone_on_active_workspace() -> bool {
     let ws_out = match Command::new("hyprctl")
         .args(["activeworkspace", "-j"])
@@ -265,34 +398,48 @@ fn is_hearthstone_on_active_workspace() -> bool {
     })
 }
 
+fn player_key(p: &LobbyPlayer) -> String {
+    if !p.card_id.is_empty() {
+        p.card_id.clone()
+    } else {
+        p.name.clone()
+    }
+}
+
 fn preview_snapshot() -> UiSnapshot {
-    let sample_minions = |names: &[(&str, u8, i32, i32, bool, bool, bool)]| {
-        names
-            .iter()
-            .enumerate()
-            .map(|(i, &(name, tier, atk, hp, ds, taunt, reborn))| MinionSnapshot {
-                entity_id: i as i32,
-                card_id: String::new(),
-                name: name.to_string(),
-                atk,
-                health: hp,
-                tech_level: tier,
-                race: 0,
-                zone_pos: i as i32 + 1,
-                is_golden: i == 1,
-                taunt,
-                divine_shield: ds,
-                poisonous: false,
-                venomous: i == 3,
-                reborn,
-                windfury: i == 0,
-                mega_windfury: false,
-                stealth: false,
-                cleave: false,
-                deathrattle: i == 2,
-            })
-            .collect()
+    let make_m = |id: &str, name: &str, tier: u8, atk: i32, hp: i32, ds, t, rb, g| MinionSnapshot {
+        entity_id: atk,
+        card_id: id.into(),
+        name: name.into(),
+        atk,
+        health: hp,
+        tech_level: tier,
+        race: 0,
+        zone_pos: 1,
+        is_golden: g,
+        taunt: t,
+        divine_shield: ds,
+        poisonous: false,
+        venomous: false,
+        reborn: rb,
+        windfury: name == "Bonker",
+        mega_windfury: false,
+        stealth: false,
+        cleave: false,
+        deathrattle: rb,
     };
+
+    let board_a = vec![
+        make_m("BG36_098", "Zoatroid", 1, 18, 12, false, false, true, false),
+        make_m("BG36_098_G", "Zoatroid", 1, 42, 38, true, true, false, true),
+        make_m("BG37_400", "Patron Gatherer", 3, 25, 25, false, false, true, false),
+        make_m("BG36_308", "Faceless Operative", 4, 16, 22, false, true, false, false),
+    ];
+    let board_b = vec![
+        make_m("BG20_100", "Bonker", 4, 100, 148, false, false, false, false),
+        make_m("BG26_159", "Prickly Piper", 3, 20, 17, false, true, false, true),
+        make_m("BG36_098", "Zoatroid", 1, 15, 20, true, false, true, false),
+    ];
 
     UiSnapshot {
         scene_mode: "BACON".into(),
@@ -306,18 +453,8 @@ fn preview_snapshot() -> UiSnapshot {
         local_armor: 5,
         local_tech_level: 5,
         next_opponent_name: "Tavernwave Tavish".into(),
-        current_friendly_board: sample_minions(&[
-            ("Bonker", 4, 100, 148, false, false, false),
-            ("Prickly Piper", 3, 20, 17, false, true, false),
-            ("Bristleback", 2, 17, 21, false, true, false),
-            ("Earthsong", 6, 12, 18, true, false, false),
-        ]),
-        current_opponent_board: sample_minions(&[
-            ("Converter", 5, 18, 12, false, false, true),
-            ("Brain Rotter", 2, 25, 25, true, false, true),
-            ("Necromancer", 3, 14, 9, false, true, true),
-            ("Preacher", 4, 10, 16, false, false, true),
-        ]),
+        current_friendly_board: board_b.clone(),
+        current_opponent_board: board_a.clone(),
         last_combat_odds: Some(CombatOdds {
             iterations: 2000,
             wins: 1284,
@@ -332,24 +469,30 @@ fn preview_snapshot() -> UiSnapshot {
         last_opponent_seen_turn: Some(7),
         lobby: vec![
             LobbyPlayer {
+                card_id: "BG21_HERO_010".into(),
                 name: "Scabbs".into(),
                 health: 30,
                 armor: 10,
                 tech_level: 6,
                 leaderboard_place: 1,
                 last_seen_turn: Some(6),
+                last_seen_board: board_a.clone(),
                 ..Default::default()
             },
             LobbyPlayer {
+                card_id: "TB_BaconShop_HERO_59t".into(),
                 name: "Aranna".into(),
                 health: 26,
                 armor: 5,
                 tech_level: 5,
                 leaderboard_place: 2,
                 is_local: true,
+                last_seen_turn: Some(8),
+                last_seen_board: board_b,
                 ..Default::default()
             },
             LobbyPlayer {
+                card_id: "BG22_HERO_000_SKIN_B".into(),
                 name: "Tavish".into(),
                 health: 18,
                 armor: 0,
@@ -357,36 +500,38 @@ fn preview_snapshot() -> UiSnapshot {
                 leaderboard_place: 3,
                 is_next_opponent: true,
                 last_seen_turn: Some(7),
+                last_seen_board: board_a,
                 ..Default::default()
             },
             LobbyPlayer {
+                card_id: "TB_BaconShop_HERO_57_SKIN_C4".into(),
                 name: "Nozdormu".into(),
                 health: 15,
                 armor: 0,
                 tech_level: 4,
                 leaderboard_place: 4,
-                last_seen_turn: Some(5),
                 ..Default::default()
             },
             LobbyPlayer {
+                card_id: "BG31_HERO_811".into(),
                 name: "Kerrigan".into(),
                 health: 11,
                 armor: 0,
                 tech_level: 4,
                 leaderboard_place: 5,
-                last_seen_turn: Some(4),
                 ..Default::default()
             },
             LobbyPlayer {
+                card_id: "TB_BaconShop_HERO_55".into(),
                 name: "Flurgl".into(),
                 health: 8,
                 armor: 0,
                 tech_level: 5,
                 leaderboard_place: 6,
-                last_seen_turn: Some(7),
                 ..Default::default()
             },
             LobbyPlayer {
+                card_id: "BG37_HERO_301".into(),
                 name: "Eternus".into(),
                 health: 0,
                 armor: 0,
@@ -395,6 +540,7 @@ fn preview_snapshot() -> UiSnapshot {
                 ..Default::default()
             },
             LobbyPlayer {
+                card_id: "BG22_HERO_004_SKIN_G".into(),
                 name: "Varden".into(),
                 health: 0,
                 armor: 0,
@@ -405,12 +551,12 @@ fn preview_snapshot() -> UiSnapshot {
         ],
         active_log_session: "preview".into(),
         lines_parsed: 68719,
-        status_message: "Preview layout active".into(),
+        status_message: "Preview layout active — hover a hero on the left!".into(),
     }
 }
 
 fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
-    let (init_opacity, init_ct, init_log_cfg_status, init_cards_info) = {
+    let (init_opacity, init_ct, init_hover, init_log_cfg_status, init_cards_info) = {
         let st = state.borrow();
         let cfg_status = if st.config.auto_manage_log_config {
             match ensure_hearthstone_log_configs(&st.config) {
@@ -433,6 +579,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         (
             st.config.overlay_opacity,
             st.config.click_through,
+            st.config.interactive_lobby_hover,
             cfg_status,
             cards_info,
         )
@@ -459,7 +606,6 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         overlay_win.set_anchor(Edge::Right, true);
     }
 
-    // Transparent full-screen overlay root so each HUD module sits in its own relevant spot!
     let hud_overlay = Overlay::new();
     let transparent_bg = GtkBox::new(Orientation::Vertical, 0);
     transparent_bg.set_hexpand(true);
@@ -467,7 +613,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     hud_overlay.set_child(Some(&transparent_bg));
     overlay_win.set_child(Some(&hud_overlay));
 
-    // ZONE 1: TOP-CENTER — Combat Odds Banner (above enemy hero portrait)
+    // ZONE 1: TOP-CENTER — Combat Odds Banner
     let odds_banner = GtkBox::new(Orientation::Vertical, 3);
     odds_banner.add_css_class("hud-odds-banner");
     odds_banner.set_halign(Align::Center);
@@ -490,7 +636,6 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     odds_top_row.append(&loss_lbl);
     odds_top_row.append(&odds_meta_lbl);
 
-    // Segmented probability bar drawn via Cairo
     let odds_ratios: Rc<RefCell<(f64, f64, f64)>> = Rc::new(RefCell::new((0.0, 0.0, 0.0)));
     let odds_bar = DrawingArea::new();
     odds_bar.set_content_height(6);
@@ -502,7 +647,6 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             let hf = h as f64;
             let (win, tie, loss) = *ratios.borrow();
             let sum = win + tie + loss;
-            // Background track
             cr.set_source_rgba(0.20, 0.25, 0.35, 0.70);
             cr.rectangle(0.0, 0.0, wf, hf);
             let _ = cr.fill();
@@ -528,12 +672,11 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             }
         });
     }
-
     odds_banner.append(&odds_top_row);
     odds_banner.append(&odds_bar);
     hud_overlay.add_overlay(&odds_banner);
 
-    // ZONE 2: TOP-RIGHT — Match Status, Turn, Hero, Tier & HP
+    // ZONE 2: TOP-RIGHT — Match Status Pill
     let status_card = GtkBox::new(Orientation::Vertical, 2);
     status_card.add_css_class("hud-pill");
     status_card.set_halign(Align::End);
@@ -556,7 +699,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     status_card.append(&hero_stat_lbl);
     hud_overlay.add_overlay(&status_card);
 
-    // ZONE 3: RIGHT (under status) — Live Turn / Phase Timer (near HS rope)
+    // ZONE 3: RIGHT (under status) — Live Turn Timer
     let timer_pill = GtkBox::new(Orientation::Horizontal, 6);
     timer_pill.add_css_class("hud-pill");
     timer_pill.set_halign(Align::End);
@@ -571,29 +714,54 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     timer_pill.append(&timer_lbl);
     hud_overlay.add_overlay(&timer_pill);
 
-    // ZONE 4: LEFT-CENTER — Lobby Leaderboard (beside HS's 8 hero portraits)
+    // ZONE 4: LEFT-CENTER — Interactive Lobby Leaderboard (ONLY interactive input region!)
     let lobby_card = GtkBox::new(Orientation::Vertical, 2);
     lobby_card.add_css_class("hud-panel");
     lobby_card.set_halign(Align::Start);
     lobby_card.set_valign(Align::Center);
     lobby_card.set_margin_start(10);
-    lobby_card.set_size_request(198, -1);
+    lobby_card.set_size_request(222, -1);
 
+    let lobby_hdr_row = GtkBox::new(Orientation::Horizontal, 4);
     let lobby_hdr_lbl = Label::new(Some("LOBBY"));
     lobby_hdr_lbl.add_css_class("section-hdr");
     lobby_hdr_lbl.set_halign(Align::Start);
+    lobby_hdr_lbl.set_hexpand(true);
+    let lobby_hint_lbl = Label::new(Some("hover = board"));
+    lobby_hint_lbl.add_css_class("hud-muted");
+    lobby_hdr_row.append(&lobby_hdr_lbl);
+    lobby_hdr_row.append(&lobby_hint_lbl);
     let lobby_box = GtkBox::new(Orientation::Vertical, 1);
-    lobby_card.append(&lobby_hdr_lbl);
+    lobby_card.append(&lobby_hdr_row);
     lobby_card.append(&lobby_box);
     hud_overlay.add_overlay(&lobby_card);
 
-    // ZONE 5: RIGHT-CENTER — Last-Seen Opponent Board (beside Bob's shop / combat field)
+    // Clear hover when mouse leaves the entire lobby card
+    {
+        let st = Rc::clone(&state);
+        let motion = EventControllerMotion::new();
+        motion.connect_leave(move |_| {
+            st.borrow_mut().hovered_player_key = None;
+        });
+        lobby_card.add_controller(motion);
+    }
+
+    // ZONE 4B: HOVER POPUP — Rich Last-Seen Board with Visual Hearthstone Cards!
+    let hover_popup = GtkBox::new(Orientation::Vertical, 6);
+    hover_popup.add_css_class("hover-popup");
+    hover_popup.set_halign(Align::Start);
+    hover_popup.set_valign(Align::Center);
+    hover_popup.set_margin_start(242);
+    hover_popup.set_visible(false);
+    hud_overlay.add_overlay(&hover_popup);
+
+    // ZONE 5: RIGHT-CENTER — Last-Seen Opponent Board (with real HS tile art!)
     let opp_card = GtkBox::new(Orientation::Vertical, 2);
     opp_card.add_css_class("hud-panel");
     opp_card.set_halign(Align::End);
     opp_card.set_valign(Align::Center);
     opp_card.set_margin_end(14);
-    opp_card.set_size_request(255, -1);
+    opp_card.set_size_request(265, -1);
 
     let opp_hdr_lbl = Label::new(Some("OPPONENT BOARD"));
     opp_hdr_lbl.add_css_class("section-hdr");
@@ -603,7 +771,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     opp_card.append(&opp_board_box);
     hud_overlay.add_overlay(&opp_card);
 
-    // ZONE 6: BOTTOM-LEFT — Your Warband Summary & Power
+    // ZONE 6: BOTTOM-LEFT — Your Board Summary
     let friendly_card = GtkBox::new(Orientation::Vertical, 3);
     friendly_card.add_css_class("hud-panel");
     friendly_card.set_halign(Align::Start);
@@ -619,7 +787,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     friendly_card.append(&friendly_row_box);
     hud_overlay.add_overlay(&friendly_card);
 
-    // ZONE 7: BOTTOM-RIGHT — Subtle Tracker Status pill
+    // ZONE 7: BOTTOM-RIGHT — Micro Status Pill
     let footer_pill = Label::new(Some("hdt-rs · waiting for log"));
     footer_pill.add_css_class("hud-micro");
     footer_pill.set_halign(Align::End);
@@ -630,21 +798,26 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
 
     {
         let st_ct = Rc::clone(&state);
+        let lc = lobby_card.clone();
         overlay_win.connect_map(move |w| {
-            apply_click_through(w, st_ct.borrow().config.click_through);
+            let s = st_ct.borrow();
+            update_input_region(
+                w,
+                &lc,
+                s.config.click_through,
+                s.config.interactive_lobby_hover,
+            );
         });
     }
     overlay_win.present();
-    if init_ct {
-        apply_click_through(&overlay_win, true);
-    }
+    update_input_region(&overlay_win, &lobby_card, init_ct, init_hover);
 
     // --- 2. Interactive Control Panel / History Window ---
     let panel_win = ApplicationWindow::builder()
         .application(app)
         .title("hdt-rs — Battlegrounds Companion")
-        .default_width(580)
-        .default_height(540)
+        .default_width(680)
+        .default_height(560)
         .build();
 
     let panel_root = GtkBox::new(Orientation::Vertical, 8);
@@ -660,7 +833,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     panel_root.append(&switcher);
     panel_root.append(&stack);
 
-    // Live tab
+    // Live tab (also has clickable/hoverable player board inspector with real cards!)
     let live_scroll = ScrolledWindow::new();
     live_scroll.set_vexpand(true);
     let live_box = GtkBox::new(Orientation::Vertical, 8);
@@ -669,14 +842,11 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     let live_status_lbl = Label::new(Some("Waiting for Hearthstone..."));
     live_status_lbl.set_halign(Align::Start);
     live_status_lbl.set_wrap(true);
-    let live_boards_lbl = Label::new(Some(""));
-    live_boards_lbl.set_halign(Align::Start);
-    live_boards_lbl.set_selectable(true);
-    live_boards_lbl.set_wrap(true);
     let live_lobby_box = GtkBox::new(Orientation::Vertical, 4);
+    let live_cards_box = GtkBox::new(Orientation::Vertical, 6);
     live_box.append(&live_status_lbl);
-    live_box.append(&live_boards_lbl);
     live_box.append(&live_lobby_box);
+    live_box.append(&live_cards_box);
     stack.add_titled(&live_scroll, Some("live"), "Live");
 
     // History tab
@@ -703,11 +873,16 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
 
     let show_overlay_cb = CheckButton::with_label("Enable full-screen spatial HUD overlay");
     show_overlay_cb.set_active(true);
-    let only_hs_cb = CheckButton::with_label("Only show overlay on Hearthstone's workspace (Hyprland)");
+    let only_hs_cb =
+        CheckButton::with_label("Only show overlay on Hearthstone's workspace (Hyprland)");
     only_hs_cb.set_active(state.borrow().config.only_show_over_hearthstone);
-    let preview_cb = CheckButton::with_label("Preview all HUD zones on screen (sample data)");
+    let preview_cb = CheckButton::with_label("Preview all HUD zones on screen (real card art!)");
     preview_cb.set_active(false);
-    let ct_cb = CheckButton::with_label("Click-through overlay (pass all mouse clicks to game)");
+    let hover_cb =
+        CheckButton::with_label("Interactive Lobby hover (hover hero on left to see card board)");
+    hover_cb.set_active(init_hover);
+    let ct_cb =
+        CheckButton::with_label("Click-through Hearthstone board (passes clicks everywhere else)");
     ct_cb.set_active(init_ct);
     let show_lobby_cb = CheckButton::with_label("Show Lobby Leaderboard (left edge)");
     show_lobby_cb.set_active(state.borrow().config.show_lobby_in_overlay);
@@ -740,7 +915,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     btn_row.append(&fetch_btn);
 
     let diag_lbl = Label::new(Some(&format!(
-        "Cards: {init_cards_info}\nLog config: {init_log_cfg_status}\nLogs dir: {} ({:.1} MB)\nLayer-shell supported: {}",
+        "Cards: {init_cards_info}\nLog config: {init_log_cfg_status}\nLogs dir: {} ({:.1} MB)\nLayer-shell supported: {}\nCard art cache: ~/.local/share/hdt-rs/art/",
         state.borrow().config.hearthstone_logs_dir.display(),
         logs_dir_size_bytes(&state.borrow().config.hearthstone_logs_dir) as f64 / (1024.0 * 1024.0),
         gtk4_layer_shell::is_supported()
@@ -758,6 +933,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     settings_box.append(&show_overlay_cb);
     settings_box.append(&only_hs_cb);
     settings_box.append(&preview_cb);
+    settings_box.append(&hover_cb);
     settings_box.append(&ct_cb);
     settings_box.append(&show_lobby_cb);
     settings_box.append(&show_opp_cb);
@@ -790,18 +966,46 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     {
         let st = Rc::clone(&state);
         preview_cb.connect_toggled(move |cb| {
-            st.borrow_mut().preview_mode = cb.is_active();
+            let mut s = st.borrow_mut();
+            s.preview_mode = cb.is_active();
+            s.last_lobby_sig.clear();
+            s.last_opp_sig.clear();
+            s.last_friendly_sig.clear();
+            s.last_popup_sig.clear();
         });
     }
     {
         let ov = overlay_win.clone();
+        let lc = lobby_card.clone();
+        let st = Rc::clone(&state);
+        hover_cb.connect_toggled(move |cb| {
+            let hv = cb.is_active();
+            let ct = {
+                let mut s = st.borrow_mut();
+                s.config.interactive_lobby_hover = hv;
+                if !hv {
+                    s.hovered_player_key = None;
+                    s.pinned_player_key = None;
+                }
+                let _ = s.config.save();
+                s.config.click_through
+            };
+            update_input_region(&ov, &lc, ct, hv);
+        });
+    }
+    {
+        let ov = overlay_win.clone();
+        let lc = lobby_card.clone();
         let st = Rc::clone(&state);
         ct_cb.connect_toggled(move |cb| {
             let ct = cb.is_active();
-            apply_click_through(&ov, ct);
-            let mut s = st.borrow_mut();
-            s.config.click_through = ct;
-            let _ = s.config.save();
+            let hv = {
+                let mut s = st.borrow_mut();
+                s.config.click_through = ct;
+                let _ = s.config.save();
+                s.config.interactive_lobby_hover
+            };
+            update_input_region(&ov, &lc, ct, hv);
         });
     }
     {
@@ -899,10 +1103,9 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         });
     }
 
-    // Initial history render
     render_history(&state.borrow().history, &hist_summary_lbl, &hist_list_box);
 
-    // --- Periodic poll loop on GTK main loop ---
+    // --- Main GTK Poll Loop (100ms) ---
     let poll_ms = state.borrow().config.poll_interval_ms.max(50);
     let mut tick_count: u64 = 0;
     let mut hs_ws_visible = true;
@@ -925,13 +1128,26 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             }
         }
 
-        // Check Hyprland workspace visibility ~every 400ms
-        let (only_hs, user_vis, preview) = {
+        // Poll downloaded card art images
+        {
+            let mut s = state.borrow_mut();
+            if s.art.poll_ready() {
+                s.art_dirty = true;
+                s.last_lobby_sig.clear();
+                s.last_opp_sig.clear();
+                s.last_popup_sig.clear();
+            }
+        }
+
+        // Hyprland workspace auto-hide check (~every 400ms)
+        let (only_hs, user_vis, preview, ct, hv) = {
             let s = state.borrow();
             (
                 s.config.only_show_over_hearthstone,
                 s.overlay_user_visible,
                 s.preview_mode,
+                s.config.click_through,
+                s.config.interactive_lobby_hover,
             )
         };
         if only_hs && !preview && (tick_count == 1 || tick_count % 4 == 0) {
@@ -940,9 +1156,6 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let should_show_overlay = user_vis && (preview || !only_hs || hs_ws_visible);
         if overlay_win.is_visible() != should_show_overlay {
             overlay_win.set_visible(should_show_overlay);
-            if should_show_overlay {
-                apply_click_through(&overlay_win, state.borrow().config.click_through);
-            }
         }
 
         let (
@@ -952,6 +1165,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             show_friendly,
             show_timer,
             is_preview,
+            active_key,
         ) = {
             let mut s = state.borrow_mut();
             let SharedAppState {
@@ -962,12 +1176,17 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 config,
                 last_snapshot,
                 preview_mode,
+                hovered_player_key,
+                pinned_player_key,
                 ..
             } = &mut *s;
             let did_change = tailer.poll(tracker, db, history);
             if did_change || tick_count == 1 {
                 *last_snapshot = tracker.snapshot(db);
             }
+            let active_key = hovered_player_key
+                .clone()
+                .or_else(|| pinned_player_key.clone());
             (
                 last_snapshot.clone(),
                 config.show_lobby_in_overlay,
@@ -975,6 +1194,7 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 config.show_friendly_board_hud,
                 config.show_turn_timer,
                 *preview_mode,
+                active_key,
             )
         };
 
@@ -982,7 +1202,6 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             preview_snapshot()
         } else {
             let mut s = real_snap.clone();
-            // Live elapsed timer tick from tracker
             s.phase_elapsed_secs = state
                 .borrow()
                 .tracker
@@ -1050,91 +1269,171 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let secs = hud_snap.phase_elapsed_secs;
         timer_lbl.set_text(&format!("{}:{:02}", secs / 60, secs % 60));
 
-        // --- ZONE 4: Left-Edge Lobby Leaderboard ---
+        // --- ZONE 4: Left-Edge Interactive Lobby Leaderboard ---
         lobby_card.set_visible(show_lobby && (is_preview || !hud_snap.lobby.is_empty()));
-        clear_children(&lobby_box);
-        if show_lobby {
-            for p in &hud_snap.lobby {
-                let row = GtkBox::new(Orientation::Horizontal, 4);
-                row.add_css_class("lobby-row");
-                if p.is_local {
-                    row.add_css_class("lobby-local");
-                } else if p.is_next_opponent {
-                    row.add_css_class("lobby-next");
-                }
-                if !p.is_alive() {
-                    row.add_css_class("lobby-dead");
-                }
-                let place_name = Label::new(Some(&format!(
-                    "{}. {}",
+        lobby_hint_lbl.set_visible(hv);
+        let lobby_sig = format!(
+            "{:?}|{:?}|{}",
+            active_key,
+            is_preview,
+            hud_snap
+                .lobby
+                .iter()
+                .map(|p| format!(
+                    "{}:{}:{}:{}:{}:{}:{}:{}",
+                    p.card_id,
                     p.leaderboard_place,
-                    truncate(&p.name, 12)
-                )));
-                place_name.set_hexpand(true);
-                place_name.set_halign(Align::Start);
-                row.append(&place_name);
+                    p.total_hp(),
+                    p.tech_level,
+                    p.last_seen_turn.unwrap_or(0),
+                    p.last_seen_board.len(),
+                    p.is_local,
+                    p.is_next_opponent
+                ))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        if show_lobby && lobby_sig != state.borrow().last_lobby_sig {
+            state.borrow_mut().last_lobby_sig = lobby_sig;
+            clear_children(&lobby_box);
+            for p in &hud_snap.lobby {
+                let pkey = player_key(p);
+                let is_selected = active_key.as_deref() == Some(pkey.as_str());
+                let thumb_path = state.borrow_mut().art.get_or_fetch(ArtKind::Tile, &p.card_id);
+                let row = make_lobby_row(p, thumb_path.as_deref(), is_selected);
 
-                if let Some(t) = p.last_seen_turn {
-                    let seen = Label::new(Some(&format!("T{t}")));
-                    seen.add_css_class("seen-badge");
-                    row.append(&seen);
+                // Hover enters this hero row -> instantly show their last-seen card board
+                {
+                    let st = Rc::clone(&state);
+                    let pk = pkey.clone();
+                    let motion = EventControllerMotion::new();
+                    motion.connect_enter(move |_, _, _| {
+                        st.borrow_mut().hovered_player_key = Some(pk.clone());
+                    });
+                    row.add_controller(motion);
+                }
+                // Click pins/unpins this hero's popup
+                {
+                    let st = Rc::clone(&state);
+                    let pk = pkey;
+                    let click = GestureClick::new();
+                    click.connect_released(move |_, _, _, _| {
+                        let mut s = st.borrow_mut();
+                        if s.pinned_player_key.as_deref() == Some(pk.as_str()) {
+                            s.pinned_player_key = None;
+                        } else {
+                            s.pinned_player_key = Some(pk.clone());
+                        }
+                        s.last_lobby_sig.clear();
+                    });
+                    row.add_controller(click);
                 }
 
-                let tier = Label::new(Some(&format!("★{}", p.tech_level)));
-                tier.add_css_class("tier-badge");
-                let hp = Label::new(Some(&format!("{}", p.total_hp())));
-                hp.set_width_chars(3);
-                hp.set_xalign(1.0);
-                row.append(&tier);
-                row.append(&hp);
                 lobby_box.append(&row);
             }
         }
 
-        // --- ZONE 5: Right-Edge Opponent Board ---
+        // Always keep Wayland selective input region matched to the Lobby card bounds!
+        if should_show_overlay {
+            update_input_region(&overlay_win, &lobby_card, ct, hv);
+        }
+
+        // --- ZONE 4B: Hover Last-Board Visual Card Popup ---
+        let selected_player = active_key
+            .as_deref()
+            .and_then(|k| hud_snap.lobby.iter().find(|p| player_key(p) == k));
+        if let Some(p) = selected_player {
+            let popup_sig = format!(
+                "{}|{}|{:?}|{}",
+                player_key(p),
+                p.total_hp(),
+                p.last_seen_turn,
+                p.last_seen_board
+                    .iter()
+                    .map(|m| format!("{}:{}:{}:{}:{}", m.card_id, m.atk, m.health, m.is_golden, m.badges()))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+            if popup_sig != state.borrow().last_popup_sig {
+                state.borrow_mut().last_popup_sig = popup_sig;
+                clear_children(&hover_popup);
+                let mut st = state.borrow_mut();
+                render_hover_board_popup(&hover_popup, p, &mut st.art);
+            }
+            hover_popup.set_visible(true);
+        } else {
+            hover_popup.set_visible(false);
+        }
+
+        // --- ZONE 5: Right-Edge Opponent Board (with tile art) ---
         opp_card.set_visible(
             show_opp && (is_preview || !hud_snap.current_opponent_board.is_empty()),
         );
-        let opp_title = if !hud_snap.next_opponent_name.is_empty() {
-            match hud_snap.last_opponent_seen_turn {
-                Some(t) => format!("OPP: {} (T{t})", truncate(&hud_snap.next_opponent_name, 18)),
-                None => format!("OPP: {}", truncate(&hud_snap.next_opponent_name, 18)),
+        let opp_sig = format!(
+            "{}|{:?}|{}",
+            hud_snap.next_opponent_name,
+            hud_snap.last_opponent_seen_turn,
+            hud_snap
+                .current_opponent_board
+                .iter()
+                .map(|m| format!("{}:{}:{}:{}", m.card_id, m.atk, m.health, m.badges()))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        if opp_sig != state.borrow().last_opp_sig {
+            state.borrow_mut().last_opp_sig = opp_sig;
+            let opp_title = if !hud_snap.next_opponent_name.is_empty() {
+                match hud_snap.last_opponent_seen_turn {
+                    Some(t) => format!("OPP: {} (T{t})", truncate(&hud_snap.next_opponent_name, 18)),
+                    None => format!("OPP: {}", truncate(&hud_snap.next_opponent_name, 18)),
+                }
+            } else {
+                "OPPONENT BOARD".to_string()
+            };
+            opp_hdr_lbl.set_text(&opp_title);
+            clear_children(&opp_board_box);
+            let mut st = state.borrow_mut();
+            for m in &hud_snap.current_opponent_board {
+                let tile = st.art.get_or_fetch(ArtKind::Tile, &m.card_id);
+                opp_board_box.append(&make_tile_minion_row(m, tile.as_deref()));
             }
-        } else {
-            "OPPONENT BOARD".to_string()
-        };
-        opp_hdr_lbl.set_text(&opp_title);
-        clear_children(&opp_board_box);
-        for m in &hud_snap.current_opponent_board {
-            opp_board_box.append(&make_minion_row(m));
         }
 
         // --- ZONE 6: Bottom-Left Your Board Summary ---
         friendly_card.set_visible(
             show_friendly && (is_preview || !hud_snap.current_friendly_board.is_empty()),
         );
-        let total_atk: i32 = hud_snap.current_friendly_board.iter().map(|m| m.atk).sum();
-        let total_hp: i32 = hud_snap
+        let fr_sig = hud_snap
             .current_friendly_board
             .iter()
-            .map(|m| m.health)
-            .sum();
-        friendly_hdr_lbl.set_text(&format!(
-            "YOUR BOARD  ({}/7)  ·  Σ {}/{}",
-            hud_snap.current_friendly_board.len(),
-            total_atk,
-            total_hp
-        ));
-        clear_children(&friendly_row_box);
-        for m in &hud_snap.current_friendly_board {
-            let chip = GtkBox::new(Orientation::Vertical, 0);
-            chip.add_css_class("minion-chip");
-            let name = Label::new(Some(&truncate(&m.name, 10)));
-            name.add_css_class("hud-muted");
-            let stats = Label::new(Some(&format!("{}/{}", m.atk, m.health)));
-            chip.append(&name);
-            chip.append(&stats);
-            friendly_row_box.append(&chip);
+            .map(|m| format!("{}:{}:{}", m.name, m.atk, m.health))
+            .collect::<Vec<_>>()
+            .join(",");
+        if fr_sig != state.borrow().last_friendly_sig {
+            state.borrow_mut().last_friendly_sig = fr_sig;
+            let total_atk: i32 = hud_snap.current_friendly_board.iter().map(|m| m.atk).sum();
+            let total_hp: i32 = hud_snap
+                .current_friendly_board
+                .iter()
+                .map(|m| m.health)
+                .sum();
+            friendly_hdr_lbl.set_text(&format!(
+                "YOUR BOARD  ({}/7)  ·  Σ {}/{}",
+                hud_snap.current_friendly_board.len(),
+                total_atk,
+                total_hp
+            ));
+            clear_children(&friendly_row_box);
+            for m in &hud_snap.current_friendly_board {
+                let chip = GtkBox::new(Orientation::Vertical, 0);
+                chip.add_css_class("minion-chip");
+                let name = Label::new(Some(&truncate(&m.name, 10)));
+                name.add_css_class("hud-muted");
+                let stats = Label::new(Some(&format!("{}/{}", m.atk, m.health)));
+                chip.append(&name);
+                chip.append(&stats);
+                friendly_row_box.append(&chip);
+            }
         }
 
         // --- ZONE 7: Bottom-Right Micro Status ---
@@ -1149,61 +1448,49 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             hud_snap.lines_parsed
         ));
 
-        // --- Update Control Panel Live tab (always uses real data) ---
-        live_status_lbl.set_text(&format!(
-            "Scene: {} | Phase: {} | Turn: {} | Hero: {} ({}+{} HP, T{}) | {}",
-            real_snap.scene_mode,
-            real_snap.phase.label(),
-            real_snap.turn,
-            real_snap.local_hero_name,
-            real_snap.local_hp,
-            real_snap.local_armor,
-            real_snap.local_tech_level,
-            real_snap.status_message
-        ));
-        let mut board_text = String::new();
-        board_text.push_str("Your board:\n");
-        for m in &real_snap.current_friendly_board {
-            board_text.push_str(&format!(
-                "  [T{}] {} {}/{} {}\n",
-                m.tech_level,
-                m.name,
-                m.atk,
-                m.health,
-                m.badges()
+        // --- Update Control Panel Live tab ---
+        if tick_count == 1 || tick_count % 5 == 0 || state.borrow().art_dirty {
+            state.borrow_mut().art_dirty = false;
+            live_status_lbl.set_text(&format!(
+                "Scene: {} | Phase: {} | Turn: {} | Hero: {} ({}+{} HP, T{}) | {}",
+                real_snap.scene_mode,
+                real_snap.phase.label(),
+                real_snap.turn,
+                real_snap.local_hero_name,
+                real_snap.local_hp,
+                real_snap.local_armor,
+                real_snap.local_tech_level,
+                real_snap.status_message
             ));
-        }
-        if real_snap.current_friendly_board.is_empty() {
-            board_text.push_str("  (empty)\n");
-        }
-        board_text.push_str("\nOpponent board:\n");
-        for m in &real_snap.current_opponent_board {
-            board_text.push_str(&format!(
-                "  [T{}] {} {}/{} {}\n",
-                m.tech_level,
-                m.name,
-                m.atk,
-                m.health,
-                m.badges()
-            ));
-        }
-        if real_snap.current_opponent_board.is_empty() {
-            board_text.push_str("  (empty)\n");
-        }
-        live_boards_lbl.set_text(&board_text);
+            clear_children(&live_lobby_box);
+            let panel_snap = if is_preview { &hud_snap } else { &real_snap };
+            for p in &panel_snap.lobby {
+                let seen = match p.last_seen_turn {
+                    Some(t) => format!("seen T{t} ({} minions)", p.last_seen_board.len()),
+                    None => "not seen yet".into(),
+                };
+                let btn = Button::with_label(&format!(
+                    "#{} {} — Tier {} | {} (+{}) HP | {}",
+                    p.leaderboard_place, p.name, p.tech_level, p.health, p.armor, seen
+                ));
+                let st = Rc::clone(&state);
+                let pk = player_key(p);
+                btn.connect_clicked(move |_| {
+                    let mut s = st.borrow_mut();
+                    s.pinned_player_key = Some(pk.clone());
+                    s.last_popup_sig.clear();
+                });
+                live_lobby_box.append(&btn);
+            }
 
-        clear_children(&live_lobby_box);
-        for p in &real_snap.lobby {
-            let seen = match p.last_seen_turn {
-                Some(t) => format!("seen T{t} ({} minions)", p.last_seen_board.len()),
-                None => "not seen yet".into(),
-            };
-            let lbl = Label::new(Some(&format!(
-                "#{} {} — Tier {} | {} (+{}) HP | {}",
-                p.leaderboard_place, p.name, p.tech_level, p.health, p.armor, seen
-            )));
-            lbl.set_xalign(0.0);
-            live_lobby_box.append(&lbl);
+            clear_children(&live_cards_box);
+            let target = active_key
+                .as_deref()
+                .and_then(|k| panel_snap.lobby.iter().find(|p| player_key(p) == k));
+            if let Some(p) = target {
+                let mut st = state.borrow_mut();
+                render_hover_board_popup(&live_cards_box, p, &mut st.art);
+            }
         }
 
         if real_snap.phase == BgPhase::GameOver {
@@ -1214,9 +1501,260 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     });
 }
 
-fn make_minion_row(m: &MinionSnapshot) -> GtkBox {
-    let row = GtkBox::new(Orientation::Horizontal, 4);
-    row.add_css_class("minion-row");
+fn make_lobby_row(
+    p: &LobbyPlayer,
+    thumb_path: Option<&std::path::Path>,
+    is_selected: bool,
+) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 5);
+    row.add_css_class("lobby-row");
+    if is_selected {
+        row.add_css_class("lobby-selected");
+    } else if p.is_local {
+        row.add_css_class("lobby-local");
+    } else if p.is_next_opponent {
+        row.add_css_class("lobby-next");
+    }
+    if !p.is_alive() {
+        row.add_css_class("lobby-dead");
+    }
+
+    // Small hero portrait thumbnail
+    let thumb = if let Some(path) = thumb_path {
+        let pic = Picture::for_filename(path);
+        pic.set_content_fit(ContentFit::Cover);
+        pic.set_size_request(24, 24);
+        pic.add_css_class("hero-thumb");
+        pic.upcast::<gtk4::Widget>()
+    } else {
+        let ph = Label::new(Some(&format!("{}", p.leaderboard_place)));
+        ph.set_size_request(24, 24);
+        ph.add_css_class("hero-thumb");
+        ph.upcast::<gtk4::Widget>()
+    };
+    row.append(&thumb);
+
+    let info_col = GtkBox::new(Orientation::Vertical, 0);
+    info_col.set_hexpand(true);
+    let top = Label::new(Some(&format!(
+        "{}. {}",
+        p.leaderboard_place,
+        truncate(&p.name, 11)
+    )));
+    top.set_halign(Align::Start);
+    info_col.append(&top);
+
+    let sub_row = GtkBox::new(Orientation::Horizontal, 3);
+    let tier = Label::new(Some(&format!("★{}", p.tech_level)));
+    tier.add_css_class("tier-badge");
+    sub_row.append(&tier);
+    if let Some(t) = p.last_seen_turn {
+        let seen = Label::new(Some(&format!("T{t}")));
+        seen.add_css_class("seen-badge");
+        sub_row.append(&seen);
+    }
+    info_col.append(&sub_row);
+    row.append(&info_col);
+
+    let hp = Label::new(Some(&format!("{}", p.total_hp())));
+    hp.set_width_chars(3);
+    hp.set_xalign(1.0);
+    row.append(&hp);
+
+    row
+}
+
+fn render_hover_board_popup(container: &GtkBox, p: &LobbyPlayer, art: &mut ArtCache) {
+    let hdr = GtkBox::new(Orientation::Horizontal, 8);
+    if let Some(hero_path) = art.get_or_fetch(ArtKind::Tile, &p.card_id) {
+        let pic = Picture::for_filename(hero_path);
+        pic.set_content_fit(ContentFit::Cover);
+        pic.set_size_request(44, 34);
+        pic.add_css_class("hero-thumb");
+        hdr.append(&pic);
+    }
+
+    let title_col = GtkBox::new(Orientation::Vertical, 1);
+    title_col.set_hexpand(true);
+    let name_lbl = Label::new(Some(&format!("#{}  {}", p.leaderboard_place, p.name)));
+    name_lbl.add_css_class("hud-title");
+    name_lbl.set_halign(Align::Start);
+
+    let meta_str = match p.last_seen_turn {
+        Some(t) => format!(
+            "Tier {}  ·  {}+{} HP  ·  Last seen Turn {t} ({} minions)",
+            p.tech_level,
+            p.health,
+            p.armor,
+            p.last_seen_board.len()
+        ),
+        None => format!(
+            "Tier {}  ·  {}+{} HP  ·  Board not seen yet",
+            p.tech_level, p.health, p.armor
+        ),
+    };
+    let meta_lbl = Label::new(Some(&meta_str));
+    meta_lbl.add_css_class("hud-muted");
+    meta_lbl.set_halign(Align::Start);
+
+    title_col.append(&name_lbl);
+    title_col.append(&meta_lbl);
+    hdr.append(&title_col);
+    container.append(&hdr);
+
+    if p.last_seen_board.is_empty() {
+        let empty = Label::new(Some("Fight this player to capture their warband cards."));
+        empty.add_css_class("hud-muted");
+        empty.set_halign(Align::Start);
+        empty.set_margin_top(4);
+        container.append(&empty);
+        return;
+    }
+
+    let cards_row = GtkBox::new(Orientation::Horizontal, 6);
+    for m in &p.last_seen_board {
+        let art_path = art.get_or_fetch(ArtKind::Portrait, &m.card_id);
+        cards_row.append(&make_visual_card(m, art_path.as_deref()));
+    }
+    container.append(&cards_row);
+}
+
+fn make_visual_card(m: &MinionSnapshot, art_path: Option<&std::path::Path>) -> GtkBox {
+    let card = GtkBox::new(Orientation::Vertical, 2);
+    card.add_css_class("hs-card");
+    if m.is_golden {
+        card.add_css_class("hs-card-golden");
+    }
+    if m.divine_shield {
+        card.add_css_class("hs-card-ds");
+    }
+    if m.taunt {
+        card.add_css_class("hs-card-taunt");
+    }
+    card.set_size_request(106, 146);
+
+    // Artwork overlay with Tavern Tier star pip at top-left
+    let art_ov = Overlay::new();
+    art_ov.add_css_class("hs-card-art-wrap");
+    art_ov.set_size_request(96, 80);
+
+    if let Some(path) = art_path {
+        let pic = Picture::for_filename(path);
+        pic.set_content_fit(ContentFit::Cover);
+        pic.set_size_request(96, 80);
+        art_ov.set_child(Some(&pic));
+    } else {
+        let ph = Label::new(Some("?"));
+        ph.add_css_class("hud-muted");
+        ph.set_size_request(96, 80);
+        art_ov.set_child(Some(&ph));
+    }
+
+    let tier_pip = Label::new(Some(&format!("★{}", m.tech_level)));
+    tier_pip.add_css_class("hs-tier-pip");
+    tier_pip.set_halign(Align::Start);
+    tier_pip.set_valign(Align::Start);
+    tier_pip.set_margin_top(3);
+    tier_pip.set_margin_start(3);
+    art_ov.add_overlay(&tier_pip);
+
+    if m.is_golden {
+        let g = Label::new(Some("GOLDEN"));
+        g.add_css_class("hs-tier-pip");
+        g.set_halign(Align::End);
+        g.set_valign(Align::Start);
+        g.set_margin_top(3);
+        g.set_margin_end(3);
+        art_ov.add_overlay(&g);
+    }
+
+    card.append(&art_ov);
+
+    // Name plate
+    let name = Label::new(Some(&truncate(&m.name, 14)));
+    name.add_css_class("hs-card-name");
+    name.set_max_width_chars(13);
+    card.append(&name);
+
+    // Keyword badges row
+    let kw_row = GtkBox::new(Orientation::Horizontal, 2);
+    kw_row.set_halign(Align::Center);
+    kw_row.set_vexpand(true);
+    let mut kws = Vec::new();
+    if m.taunt {
+        kws.push("TAUNT");
+    }
+    if m.divine_shield {
+        kws.push("DS");
+    }
+    if m.poisonous {
+        kws.push("PSN");
+    } else if m.venomous {
+        kws.push("VNM");
+    }
+    if m.reborn {
+        kws.push("RB");
+    }
+    if m.mega_windfury {
+        kws.push("MWF");
+    } else if m.windfury {
+        kws.push("WF");
+    }
+    if m.stealth {
+        kws.push("STL");
+    }
+    if m.cleave {
+        kws.push("CLV");
+    }
+    if m.deathrattle {
+        kws.push("DR");
+    }
+    for kw in kws.into_iter().take(3) {
+        let b = Label::new(Some(kw));
+        b.add_css_class("hs-kw-pill");
+        kw_row.append(&b);
+    }
+    card.append(&kw_row);
+
+    // Live ATK / HP orbs along the bottom
+    let stats_row = GtkBox::new(Orientation::Horizontal, 0);
+    let atk = Label::new(Some(&format!("{}", m.atk)));
+    atk.add_css_class("hs-stat-atk");
+    atk.set_halign(Align::Start);
+    let spacer = GtkBox::new(Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    let hp = Label::new(Some(&format!("{}", m.health)));
+    hp.add_css_class("hs-stat-hp");
+    hp.set_halign(Align::End);
+    stats_row.append(&atk);
+    stats_row.append(&spacer);
+    stats_row.append(&hp);
+    card.append(&stats_row);
+
+    card
+}
+
+fn make_tile_minion_row(m: &MinionSnapshot, tile_path: Option<&std::path::Path>) -> Overlay {
+    let ov = Overlay::new();
+    ov.add_css_class("minion-row");
+    if m.is_golden {
+        ov.add_css_class("minion-row-golden");
+    }
+    ov.set_size_request(245, 28);
+
+    if let Some(path) = tile_path {
+        let pic = Picture::for_filename(path);
+        pic.set_content_fit(ContentFit::Cover);
+        pic.set_size_request(245, 26);
+        ov.set_child(Some(&pic));
+    } else {
+        let bg = GtkBox::new(Orientation::Horizontal, 0);
+        bg.set_size_request(245, 26);
+        ov.set_child(Some(&bg));
+    }
+
+    let fg = GtkBox::new(Orientation::Horizontal, 5);
+    fg.add_css_class("minion-scrim");
     let tier = Label::new(Some(&format!("{}", m.tech_level)));
     tier.add_css_class("tier-badge");
     let name = Label::new(Some(&truncate(&m.name, 16)));
@@ -1224,15 +1762,16 @@ fn make_minion_row(m: &MinionSnapshot) -> GtkBox {
     name.set_halign(Align::Start);
     let badges = m.badges();
     let stats = Label::new(Some(&format!("{}/{}", m.atk, m.health)));
-    row.append(&tier);
-    row.append(&name);
+    fg.append(&tier);
+    fg.append(&name);
     if !badges.is_empty() {
         let kw = Label::new(Some(&badges));
         kw.add_css_class("kw-badge");
-        row.append(&kw);
+        fg.append(&kw);
     }
-    row.append(&stats);
-    row
+    fg.append(&stats);
+    ov.add_overlay(&fg);
+    ov
 }
 
 fn render_history(history: &MatchHistory, summary_lbl: &Label, list_box: &GtkBox) {
