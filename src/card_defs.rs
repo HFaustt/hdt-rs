@@ -2,13 +2,28 @@ use crate::config::data_dir;
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const HSJSON_LATEST_URL: &str = "https://api.hearthstonejson.com/v1/latest/enUS/cards.json";
+const CACHE_SCHEMA_VERSION: u32 = 2;
+
+pub const ALL_BG_TRIBES: &[&str] = &[
+    "Beast",
+    "Demon",
+    "Dragon",
+    "Elemental",
+    "Mech",
+    "Murloc",
+    "Naga",
+    "Pirate",
+    "Quilboar",
+    "Undead",
+    "Aberration",
+];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CardInfo {
@@ -21,6 +36,10 @@ pub struct CardInfo {
     pub tech_level: u8,
     pub race: u32,
     pub is_golden: bool,
+    #[serde(default)]
+    pub is_bacon_pool_minion: bool,
+    #[serde(default)]
+    pub subsets: Vec<String>,
     pub taunt: bool,
     pub divine_shield: bool,
     pub poisonous: bool,
@@ -36,6 +55,8 @@ pub struct CardInfo {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct CardCacheFile {
+    #[serde(default)]
+    schema_version: u32,
     source: String,
     build: String,
     updated_unix: u64,
@@ -79,6 +100,63 @@ impl CardDb {
             .unwrap_or(card_id)
     }
 
+    /// Returns Battlegrounds pool minions filtered by tier limit and optionally by active lobby tribes.
+    pub fn battlegrounds_pool(
+        &self,
+        include_tier_7: bool,
+        active_tribes: &HashSet<String>,
+        tier_filter: Option<u8>,
+        tribe_filter: Option<&str>,
+        search: &str,
+    ) -> Vec<&CardInfo> {
+        let max_tier = if include_tier_7 { 7 } else { 6 };
+        let q = search.trim().to_ascii_lowercase();
+        let mut out: Vec<&CardInfo> = self
+            .by_id
+            .values()
+            .filter(|c| {
+                if !c.is_bacon_pool_minion || c.is_golden || c.card_type != 4 {
+                    return false;
+                }
+                if c.tech_level == 0 || c.tech_level > max_tier {
+                    return false;
+                }
+                if let Some(tf) = tier_filter {
+                    if c.tech_level != tf {
+                        return false;
+                    }
+                }
+                if !active_tribes.is_empty() && !c.subsets.is_empty() {
+                    if !c.subsets.iter().any(|s| active_tribes.contains(s)) {
+                        return false;
+                    }
+                }
+                if let Some(tribe) = tribe_filter {
+                    if tribe == "Neutral" {
+                        if !c.subsets.is_empty() {
+                            return false;
+                        }
+                    } else if !c.subsets.iter().any(|s| s.eq_ignore_ascii_case(tribe))
+                        && !race_label(c.race).eq_ignore_ascii_case(tribe)
+                    {
+                        return false;
+                    }
+                }
+                if !q.is_empty() {
+                    let hit = c.name.to_ascii_lowercase().contains(&q)
+                        || c.text.to_ascii_lowercase().contains(&q)
+                        || c.subsets.iter().any(|s| s.to_ascii_lowercase().contains(&q));
+                    if !hit {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+        out.sort_by(|a, b| a.tech_level.cmp(&b.tech_level).then_with(|| a.name.cmp(&b.name)));
+        out
+    }
+
     fn from_cache(cache: CardCacheFile) -> Self {
         let mut by_id = HashMap::with_capacity(cache.cards.len());
         let mut by_dbf = HashMap::with_capacity(cache.cards.len());
@@ -100,10 +178,6 @@ impl CardDb {
         data_dir().join("cards_cache.json")
     }
 
-    /// Loads CardDb using:
-    /// 1. Cached JSON if fresh and matches local XML mtime (instant startup)
-    /// 2. Local `CardDefs.base.xml` (from HDT folder)
-    /// 3. Optional HearthstoneJSON fetch if missing & `allow_fetch` is true
     pub fn load(local_xml: Option<&Path>, allow_fetch: bool) -> Result<Self, String> {
         let cache_path = Self::cache_path();
         let xml_mtime = local_xml
@@ -115,8 +189,12 @@ impl CardDb {
 
         if let Ok(bytes) = fs::read(&cache_path) {
             if let Ok(cache) = serde_json::from_slice::<CardCacheFile>(&bytes) {
+                let schema_ok = cache.schema_version >= CACHE_SCHEMA_VERSION;
                 let fresh_for_xml = xml_mtime == 0 || cache.source_mtime_unix >= xml_mtime;
-                if !cache.cards.is_empty() && (fresh_for_xml || cache.source == "HearthstoneJSON") {
+                if schema_ok
+                    && !cache.cards.is_empty()
+                    && (fresh_for_xml || cache.source == "HearthstoneJSON")
+                {
                     return Ok(Self::from_cache(cache));
                 }
             }
@@ -180,6 +258,24 @@ fn detect_cleave(text: &str) -> bool {
         || lower.contains("damages adjacent minions")
 }
 
+pub fn normalize_subset_tag(tag: &str) -> Option<&'static str> {
+    let raw = tag.strip_prefix("BACON_SUBSET_")?;
+    match raw {
+        "BEAST" => Some("Beast"),
+        "DEMON" => Some("Demon"),
+        "DRAGON" => Some("Dragon"),
+        "ELEMENTAL" | "ELEMENTALS" => Some("Elemental"),
+        "MECH" => Some("Mech"),
+        "MURLOC" => Some("Murloc"),
+        "NAGA" => Some("Naga"),
+        "PIRATE" => Some("Pirate"),
+        "QUILBOAR" | "QUILLBOAR" => Some("Quilboar"),
+        "UNDEAD" => Some("Undead"),
+        "ABERRATION" => Some("Aberration"),
+        _ => None,
+    }
+}
+
 fn parse_card_defs_xml(path: &Path, source_mtime_unix: u64) -> Result<CardCacheFile, String> {
     let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
     let mut reader = Reader::from_reader(BufReader::with_capacity(256 * 1024, file));
@@ -207,12 +303,8 @@ fn parse_card_defs_xml(path: &Path, source_mtime_unix: u64) -> Result<CardCacheF
                     let mut info = CardInfo::default();
                     for attr in e.attributes().flatten() {
                         match attr.key.as_ref() {
-                            "CardID" => {
-                                info.id = attr.value.into_owned();
-                            }
-                            "ID" => {
-                                info.dbf_id = attr.value.parse().unwrap_or(0);
-                            }
+                            "CardID" => info.id = attr.value.into_owned(),
+                            "ID" => info.dbf_id = attr.value.parse().unwrap_or(0),
                             _ => {}
                         }
                     }
@@ -285,8 +377,6 @@ fn parse_card_defs_xml(path: &Path, source_mtime_unix: u64) -> Result<CardCacheF
                 }
                 "Entity" => {
                     if let Some(mut info) = current.take() {
-                        // Keep BG cards, heroes, minions, hero powers, and spells with names
-                        // to keep cache compact and fast while retaining full coverage for names.
                         if !info.id.is_empty() && !info.name.is_empty() {
                             info.cleave = detect_cleave(&info.text);
                             cards.push(info);
@@ -303,7 +393,11 @@ fn parse_card_defs_xml(path: &Path, source_mtime_unix: u64) -> Result<CardCacheF
     }
 
     Ok(CardCacheFile {
-        source: format!("Local CardDefs ({})", path.file_name().unwrap_or_default().to_string_lossy()),
+        schema_version: CACHE_SCHEMA_VERSION,
+        source: format!(
+            "Local CardDefs ({})",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ),
         build,
         updated_unix: now_unix(),
         source_mtime_unix,
@@ -313,12 +407,19 @@ fn parse_card_defs_xml(path: &Path, source_mtime_unix: u64) -> Result<CardCacheF
 
 fn apply_xml_tag(info: &mut CardInfo, name: &str, val: &str) {
     let n = val.parse::<i32>().unwrap_or(0);
+    if let Some(tribe) = normalize_subset_tag(name) {
+        if n != 0 && !info.subsets.iter().any(|s| s == tribe) {
+            info.subsets.push(tribe.to_string());
+        }
+        return;
+    }
     match name {
         "ATK" => info.atk = n,
         "HEALTH" => info.health = n,
         "CARDTYPE" => info.card_type = n.max(0) as u32,
         "CARDRACE" => info.race = n.max(0) as u32,
         "TECH_LEVEL" => info.tech_level = n.clamp(0, 10) as u8,
+        "IS_BACON_POOL_MINION" => info.is_bacon_pool_minion = n != 0,
         "TAUNT" => info.taunt = n != 0,
         "DIVINE_SHIELD" => info.divine_shield = n != 0,
         "POISONOUS" => info.poisonous = n != 0,
@@ -358,8 +459,10 @@ struct HsJsonCard {
     text: String,
     #[serde(default)]
     mechanics: Vec<String>,
-    #[serde(default, rename = "battlegroundsPremiumDbfId")]
-    _bg_prem: Option<u32>,
+    #[serde(default, rename = "isBattlegroundsPoolMinion")]
+    is_bg_pool: bool,
+    #[serde(default)]
+    races: Vec<String>,
 }
 
 fn fetch_hearthstone_json() -> Result<CardCacheFile, String> {
@@ -386,8 +489,28 @@ fn fetch_hearthstone_json() -> Result<CardCacheFile, String> {
             _ => 0,
         };
         let has = |m: &str| c.mechanics.iter().any(|x| x == m);
+        let subsets = c
+            .races
+            .iter()
+            .filter_map(|r| match r.as_str() {
+                "BEAST" => Some("Beast".to_string()),
+                "DEMON" => Some("Demon".to_string()),
+                "DRAGON" => Some("Dragon".to_string()),
+                "ELEMENTAL" => Some("Elemental".to_string()),
+                "MECHANICAL" => Some("Mech".to_string()),
+                "MURLOC" => Some("Murloc".to_string()),
+                "NAGA" => Some("Naga".to_string()),
+                "PIRATE" => Some("Pirate".to_string()),
+                "QUILBOAR" => Some("Quilboar".to_string()),
+                "UNDEAD" => Some("Undead".to_string()),
+                "ABERRATION" => Some("Aberration".to_string()),
+                _ => None,
+            })
+            .collect();
         cards.push(CardInfo {
             is_golden: c.id.ends_with("_G"),
+            is_bacon_pool_minion: c.is_bg_pool,
+            subsets,
             cleave: detect_cleave(&c.text),
             id: c.id,
             dbf_id: c.dbf_id,
@@ -411,6 +534,7 @@ fn fetch_hearthstone_json() -> Result<CardCacheFile, String> {
     }
 
     Ok(CardCacheFile {
+        schema_version: CACHE_SCHEMA_VERSION,
         source: "HearthstoneJSON".to_string(),
         build: "latest".to_string(),
         updated_unix: now_unix(),
@@ -419,9 +543,9 @@ fn fetch_hearthstone_json() -> Result<CardCacheFile, String> {
     })
 }
 
-#[allow(dead_code)]
 pub fn race_label(race: u32) -> &'static str {
     match race {
+        11 | 12 => "Undead",
         14 => "Murloc",
         15 => "Demon",
         17 => "Mech",
@@ -432,8 +556,25 @@ pub fn race_label(race: u32) -> &'static str {
         26 => "All",
         43 => "Quilboar",
         92 => "Naga",
-        12 => "Undead", // older enum alias
-        11 => "Undead",
+        126 => "Aberration",
+        _ => "",
+    }
+}
+
+pub fn race_short(race_name: &str) -> &'static str {
+    match race_name {
+        "Beast" => "Bst",
+        "Demon" => "Dem",
+        "Dragon" => "Drg",
+        "Elemental" => "Ele",
+        "Mech" => "Mch",
+        "Murloc" => "Mrl",
+        "Naga" => "Nag",
+        "Pirate" => "Pir",
+        "Quilboar" => "Qlb",
+        "Undead" => "Und",
+        "Aberration" => "Abr",
+        "All" => "All",
         _ => "",
     }
 }

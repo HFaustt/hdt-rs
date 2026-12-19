@@ -1,10 +1,10 @@
-use crate::card_defs::CardDb;
+use crate::card_defs::{normalize_subset_tag, race_label, CardDb, ALL_BG_TRIBES};
 use crate::history::{CompletedMatch, MatchHistory};
 use crate::log_parser::{parse_loading_screen_line, parse_power_line, EntityRef, PowerEvent};
-use crate::simulator::{simulate_combat, CombatOdds};
+use crate::simulator::{simulate_combat_capped, CombatOdds};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -107,6 +107,7 @@ pub struct LobbyPlayer {
     pub is_next_opponent: bool,
     pub last_seen_turn: Option<u32>,
     pub last_seen_board: Vec<MinionSnapshot>,
+    pub main_tribe: Option<(String, usize)>,
 }
 
 impl LobbyPlayer {
@@ -114,6 +115,7 @@ impl LobbyPlayer {
         (self.health + self.armor).max(0)
     }
 
+    #[allow(dead_code)]
     pub fn is_alive(&self) -> bool {
         self.health > 0
     }
@@ -312,6 +314,9 @@ pub struct UiSnapshot {
     pub last_combat_odds: Option<CombatOdds>,
     pub last_opponent_seen_turn: Option<u32>,
     pub lobby: Vec<LobbyPlayer>,
+    pub available_tribes: Vec<String>,
+    pub banned_tribes: Vec<String>,
+    pub damage_cap: Option<i32>,
     pub active_log_session: String,
     pub lines_parsed: u64,
     pub status_message: String,
@@ -336,6 +341,9 @@ impl Default for UiSnapshot {
             last_combat_odds: None,
             last_opponent_seen_turn: None,
             lobby: Vec::new(),
+            available_tribes: Vec::new(),
+            banned_tribes: Vec::new(),
+            damage_cap: None,
             active_log_session: String::new(),
             lines_parsed: 0,
             status_message: "Waiting for Hearthstone logs...".into(),
@@ -365,6 +373,8 @@ pub struct GameTracker {
 
     last_seen_boards: HashMap<i32, (u32, Vec<MinionSnapshot>)>,
     last_seen_by_card_id: HashMap<String, (u32, Vec<MinionSnapshot>)>,
+    available_tribes: HashSet<String>,
+    damage_cap: Option<i32>,
 
     combat_snapshotted_this_turn: bool,
     combat_opponent_hero_id: Option<i32>,
@@ -399,6 +409,8 @@ impl GameTracker {
             bob_player_id: None,
             last_seen_boards: HashMap::new(),
             last_seen_by_card_id: HashMap::new(),
+            available_tribes: HashSet::new(),
+            damage_cap: None,
             combat_snapshotted_this_turn: false,
             combat_opponent_hero_id: None,
             current_friendly_board: Vec::new(),
@@ -422,6 +434,8 @@ impl GameTracker {
         self.bob_player_id = None;
         self.last_seen_boards.clear();
         self.last_seen_by_card_id.clear();
+        self.available_tribes.clear();
+        self.damage_cap = None;
         self.combat_snapshotted_this_turn = false;
         self.combat_opponent_hero_id = None;
         self.current_friendly_board.clear();
@@ -635,8 +649,17 @@ impl GameTracker {
         let is_local_player = self.local_player_entity_id == Some(eid);
         let num = value.parse::<i32>().unwrap_or(0);
 
+        if let Some(tribe) = normalize_subset_tag(tag) {
+            if num != 0 {
+                self.available_tribes.insert(tribe.to_string());
+            }
+        }
+
         if tag.starts_with("BACON_") {
             self.is_battlegrounds = true;
+            if tag == "BACON_COMBAT_DAMAGE_CAP" && num > 0 {
+                self.damage_cap = Some(num);
+            }
             if tag == "BACON_DUOS_BOT_ENABLED"
                 || tag == "BACON_DUOS_TEAM_MEMBER"
                 || (tag == "BACON_MAX_TEAM_SIZE" && num == 2)
@@ -874,13 +897,14 @@ impl GameTracker {
             .map(|e| (e.health - e.damage + e.armor).max(0))
             .unwrap_or(40);
 
-        let odds = simulate_combat(
+        let odds = simulate_combat_capped(
             &friendly,
             &opponent,
             local_tier,
             opp_tier,
             local_hp,
             opp_hp,
+            self.damage_cap,
             self.sim_iterations,
             self.turn as u64 ^ 0x9E37_79B9_7F4A_7C15,
         );
@@ -1008,6 +1032,8 @@ impl GameTracker {
                     .last_seen_boards
                     .get(&e.id)
                     .or_else(|| self.last_seen_by_card_id.get(&e.card_id));
+                let board = seen.map(|(_, b)| b.clone()).unwrap_or_default();
+                let main_tribe = dominant_tribe(&board, db);
                 LobbyPlayer {
                     hero_entity_id: e.id,
                     card_id: e.card_id.clone(),
@@ -1020,7 +1046,8 @@ impl GameTracker {
                     is_local: e.id == local_hero_id,
                     is_next_opponent: Some(e.id) == self.combat_opponent_hero_id,
                     last_seen_turn: seen.map(|(t, _)| *t),
-                    last_seen_board: seen.map(|(_, b)| b.clone()).unwrap_or_default(),
+                    last_seen_board: board,
+                    main_tribe,
                 }
             })
             .collect();
@@ -1071,6 +1098,18 @@ impl GameTracker {
             self.current_friendly_board.clone()
         };
 
+        let mut available_tribes: Vec<String> = self.available_tribes.iter().cloned().collect();
+        available_tribes.sort();
+        let banned_tribes: Vec<String> = if available_tribes.len() >= 3 {
+            ALL_BG_TRIBES
+                .iter()
+                .filter(|t| !self.available_tribes.contains(**t))
+                .map(|s| (*s).to_string())
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         UiSnapshot {
             scene_mode: self.scene_mode.clone(),
             is_battlegrounds: self.is_battlegrounds,
@@ -1091,6 +1130,9 @@ impl GameTracker {
             last_combat_odds: self.last_combat_odds.clone(),
             last_opponent_seen_turn: self.last_opponent_seen_turn,
             lobby: dedup,
+            available_tribes,
+            banned_tribes,
+            damage_cap: self.damage_cap,
             active_log_session: self.active_log_session.clone(),
             lines_parsed: self.lines_parsed,
             status_message: self.status_message.clone(),
@@ -1224,6 +1266,30 @@ fn read_new_lines(path: &Path, offset: &mut u64) -> std::io::Result<Vec<String>>
         lines.push(buf.trim_end_matches(&['\r', '\n'][..]).to_string());
     }
     Ok(lines)
+}
+
+/// Determines the dominant minion tribe on a board along with its count (e.g. `("Mech", 4)`).
+fn dominant_tribe(board: &[MinionSnapshot], db: &CardDb) -> Option<(String, usize)> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for m in board {
+        let mut seen_this = HashSet::new();
+        let rl = race_label(m.race);
+        if !rl.is_empty() && rl != "All" {
+            seen_this.insert(rl.to_string());
+        } else if let Some(info) = db.get(&m.card_id) {
+            for s in &info.subsets {
+                if s != "All" {
+                    seen_this.insert(s.clone());
+                }
+            }
+        }
+        for t in seen_this {
+            *counts.entry(t).or_insert(0) += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
 }
 
 /// Replays an entire `Power.log` file offline (used by `--replay` CLI flag and verification).

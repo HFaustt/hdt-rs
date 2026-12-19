@@ -69,7 +69,12 @@ fn main() {
                         let snap = tracker.snapshot(&db);
                         println!("Session: {}", snap.active_log_session);
                         println!("Events parsed: {}", snap.lines_parsed);
-                        println!("Battlegrounds: {} (Duos: {})", snap.is_battlegrounds, snap.is_duos);
+                        println!(
+                            "Battlegrounds: {} (Duos: {}) | Damage Cap: {:?}",
+                            snap.is_battlegrounds, snap.is_duos, snap.damage_cap
+                        );
+                        println!("Available tribes: {:?}", snap.available_tribes);
+                        println!("Banned tribes: {:?}", snap.banned_tribes);
                         println!("Phase: {:?} | Turn: {}", snap.phase, snap.turn);
                         println!("Local hero: {} ({}+{} HP, Tier {})",
                             snap.local_hero_name, snap.local_hp, snap.local_armor, snap.local_tech_level);

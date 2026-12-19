@@ -155,6 +155,7 @@ impl Rng {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn simulate_combat(
     friendly_board: &[MinionSnapshot],
     opponent_board: &[MinionSnapshot],
@@ -162,6 +163,31 @@ pub fn simulate_combat(
     opponent_tier: u8,
     friendly_total_hp: i32,
     opponent_total_hp: i32,
+    iterations: usize,
+    seed: u64,
+) -> CombatOdds {
+    simulate_combat_capped(
+        friendly_board,
+        opponent_board,
+        friendly_tier,
+        opponent_tier,
+        friendly_total_hp,
+        opponent_total_hp,
+        None,
+        iterations,
+        seed,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn simulate_combat_capped(
+    friendly_board: &[MinionSnapshot],
+    opponent_board: &[MinionSnapshot],
+    friendly_tier: u8,
+    opponent_tier: u8,
+    friendly_total_hp: i32,
+    opponent_total_hp: i32,
+    damage_cap: Option<i32>,
     iterations: usize,
     seed: u64,
 ) -> CombatOdds {
@@ -214,8 +240,13 @@ pub fn simulate_combat(
 
         match (f.is_empty(), o.is_empty()) {
             (false, true) => {
-                let dmg = friendly_tier as i32
+                let mut dmg = friendly_tier as i32
                     + f.iter().map(|m| m.tech_level as i32).sum::<i32>();
+                if let Some(cap) = damage_cap {
+                    if cap > 0 {
+                        dmg = dmg.min(cap);
+                    }
+                }
                 odds.wins += 1;
                 odds.total_damage_delta += dmg as i64;
                 if dmg > odds.max_damage_for {
@@ -226,8 +257,13 @@ pub fn simulate_combat(
                 }
             }
             (true, false) => {
-                let dmg = opponent_tier as i32
+                let mut dmg = opponent_tier as i32
                     + o.iter().map(|m| m.tech_level as i32).sum::<i32>();
+                if let Some(cap) = damage_cap {
+                    if cap > 0 {
+                        dmg = dmg.min(cap);
+                    }
+                }
                 odds.losses += 1;
                 odds.total_damage_delta -= dmg as i64;
                 if dmg > odds.max_damage_against {

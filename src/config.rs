@@ -16,8 +16,51 @@ impl Default for OverlayPosition {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OverlayTheme {
+    Dark,
+    Classic,
+    Frost,
+    Minimal,
+}
+
+impl Default for OverlayTheme {
+    fn default() -> Self {
+        Self::Dark
+    }
+}
+
+impl OverlayTheme {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Dark => "Dark",
+            Self::Classic => "Classic",
+            Self::Frost => "Frost",
+            Self::Minimal => "Minimal",
+        }
+    }
+}
+
 fn default_true() -> bool {
     true
+}
+fn default_delay_ms() -> u64 {
+    250
+}
+fn default_alert_secs() -> u64 {
+    30
+}
+fn default_col_x() -> f64 {
+    0.092
+}
+fn default_col_y() -> f64 {
+    0.175
+}
+fn default_col_w() -> f64 {
+    0.048
+}
+fn default_col_h() -> f64 {
+    0.675
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +86,53 @@ pub struct AppConfig {
     pub only_show_over_hearthstone: bool,
     #[serde(default = "default_true")]
     pub interactive_lobby_hover: bool,
+
+    // --- Original HDT Battlegrounds Parity Options ---
+    #[serde(default)]
+    pub overlay_theme: OverlayTheme,
+    #[serde(default = "default_true")]
+    pub show_bobs_buddy_during_combat: bool,
+    #[serde(default = "default_true")]
+    pub show_bobs_buddy_during_shopping: bool,
+    #[serde(default = "default_true")]
+    pub show_leaderboard_tier_and_tribe: bool,
+    #[serde(default)]
+    pub always_show_tier_and_tribe: bool,
+    #[serde(default = "default_delay_ms")]
+    pub overlay_mouseover_trigger_delay_ms: u64,
+    #[serde(default = "default_true")]
+    pub show_minion_browser_button: bool,
+    #[serde(default)]
+    pub show_tavern_tier_7: bool,
+    #[serde(default)]
+    pub pinned_minions: Vec<String>,
+    #[serde(default = "default_true")]
+    pub show_session_recap_between_games: bool,
+    #[serde(default)]
+    pub show_session_recap_in_game: bool,
+    #[serde(default = "default_true")]
+    pub show_session_recap_latest_games: bool,
+    #[serde(default = "default_true")]
+    pub show_session_recap_tribes_available: bool,
+    #[serde(default = "default_true")]
+    pub show_session_recap_tribes_banned: bool,
+    #[serde(default)]
+    pub hide_timers: bool,
+    #[serde(default = "default_true")]
+    pub timer_alert: bool,
+    #[serde(default = "default_alert_secs")]
+    pub timer_alert_seconds: u64,
+
+    // Saved portrait hover column bounds (fraction of screen width/height)
+    #[serde(default = "default_col_x")]
+    pub portrait_col_x: f64,
+    #[serde(default = "default_col_y")]
+    pub portrait_col_y: f64,
+    #[serde(default = "default_col_w")]
+    pub portrait_col_w: f64,
+    #[serde(default = "default_col_h")]
+    pub portrait_col_h: f64,
+
     pub poll_interval_ms: u64,
 }
 
@@ -65,7 +155,7 @@ impl Default for AppConfig {
             hearthstone_appdata_dir,
             local_card_defs_path,
             overlay_position: OverlayPosition::TopRight,
-            overlay_opacity: 0.90,
+            overlay_opacity: 0.92,
             click_through: true,
             sim_iterations: 2000,
             auto_manage_log_config: true,
@@ -76,6 +166,27 @@ impl Default for AppConfig {
             show_turn_timer: true,
             only_show_over_hearthstone: true,
             interactive_lobby_hover: true,
+            overlay_theme: OverlayTheme::Dark,
+            show_bobs_buddy_during_combat: true,
+            show_bobs_buddy_during_shopping: true,
+            show_leaderboard_tier_and_tribe: true,
+            always_show_tier_and_tribe: false,
+            overlay_mouseover_trigger_delay_ms: 250,
+            show_minion_browser_button: true,
+            show_tavern_tier_7: false,
+            pinned_minions: Vec::new(),
+            show_session_recap_between_games: true,
+            show_session_recap_in_game: false,
+            show_session_recap_latest_games: true,
+            show_session_recap_tribes_available: true,
+            show_session_recap_tribes_banned: true,
+            hide_timers: false,
+            timer_alert: true,
+            timer_alert_seconds: 30,
+            portrait_col_x: default_col_x(),
+            portrait_col_y: default_col_y(),
+            portrait_col_w: default_col_w(),
+            portrait_col_h: default_col_h(),
             poll_interval_ms: 100,
         }
     }
@@ -186,6 +297,15 @@ impl AppConfig {
     pub fn client_config_path(&self) -> PathBuf {
         self.hearthstone_dir.join("client.config")
     }
+
+    pub fn toggle_pin_minion(&mut self, card_id: &str) {
+        if let Some(pos) = self.pinned_minions.iter().position(|id| id == card_id) {
+            self.pinned_minions.remove(pos);
+        } else {
+            self.pinned_minions.push(card_id.to_string());
+        }
+        let _ = self.save();
+    }
 }
 
 const REQUIRED_LOG_SECTIONS: &[(&str, bool)] = &[
@@ -196,8 +316,6 @@ const REQUIRED_LOG_SECTIONS: &[(&str, bool)] = &[
     ("Power", true),
 ];
 
-/// Ensures Hearthstone's `log.config` and `client.config` are configured for verbose
-/// Power/LoadingScreen logging with no file size truncation.
 pub fn ensure_hearthstone_log_configs(cfg: &AppConfig) -> Result<Vec<String>, String> {
     let mut actions = Vec::new();
 
@@ -310,7 +428,6 @@ fn section_has_kv(text: &str, section: &str, key: &str, val: &str) -> bool {
 }
 
 fn build_log_config(existing: &str) -> String {
-    // Parse existing INI sections to preserve unrelated entries.
     let mut sections: Vec<(String, Vec<(String, String)>)> = Vec::new();
     let mut cur_idx: Option<usize> = None;
 
@@ -383,7 +500,6 @@ fn build_log_config(existing: &str) -> String {
     out
 }
 
-/// Returns total size in bytes of all files under Hearthstone Logs directory.
 pub fn logs_dir_size_bytes(logs_dir: &Path) -> u64 {
     fn walk(p: &Path) -> u64 {
         let mut total = 0;
