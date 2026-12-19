@@ -275,7 +275,7 @@ window.overlay-win {{
     font-size: 9.5px;
 }}
 .kw-badge {{ color: #93c5fd; font-size: 9px; font-weight: 600; }}
-.portrait-col {{ background-color: transparent; }}
+.portrait-col {{ background-color: rgba(0, 0, 0, 0.006); }}
 .portrait-col-preview {{
     background-color: rgba(245, 158, 11, 0.08);
     border: 1px dashed rgba(251, 191, 36, 0.60);
@@ -842,15 +842,82 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     hud_overlay.add_overlay(&portrait_col);
 
     {
+        // Single rock-solid motion controller on portrait_col (survives child rebuilds!)
         let st = Rc::clone(&state);
+        let pc = portrait_col.clone();
         let motion = EventControllerMotion::new();
-        motion.connect_leave(move |_| {
+        let handle_pos = move |y: f64| {
             let mut s = st.borrow_mut();
+            let h = (pc.height() as f64).max(1.0);
+            let idx = ((y / h) * 8.0).floor().clamp(0.0, 7.0) as usize;
+            let lobby_src = if s.preview_mode {
+                preview_snapshot().lobby
+            } else {
+                s.last_snapshot.lobby.clone()
+            };
+            if let Some(p) = lobby_src.get(idx) {
+                let pk = player_key(p);
+                if !s.config.interactive_lobby_hover {
+                    return;
+                }
+                if s.config.overlay_mouseover_trigger_delay_ms == 0 {
+                    s.hovered_player_key = Some(pk);
+                    s.pending_hover_key = None;
+                    s.pending_hover_since = None;
+                } else if s.hovered_player_key.as_deref() == Some(pk.as_str()) {
+                    // Already showing this hero — do nothing
+                } else if s.pending_hover_key.as_deref() != Some(pk.as_str()) {
+                    // If already showing another hero, switch instantaneously for crisp UX
+                    if s.hovered_player_key.is_some() {
+                        s.hovered_player_key = Some(pk);
+                        s.pending_hover_key = None;
+                        s.pending_hover_since = None;
+                    } else {
+                        s.pending_hover_key = Some(pk);
+                        s.pending_hover_since = Some(Instant::now());
+                    }
+                }
+            }
+        };
+        let hp_enter = handle_pos.clone();
+        motion.connect_enter(move |_, _, y| hp_enter(y));
+        motion.connect_motion(move |_, _, y| handle_pos(y));
+        let st_leave = Rc::clone(&state);
+        motion.connect_leave(move |_| {
+            let mut s = st_leave.borrow_mut();
             s.pending_hover_key = None;
             s.pending_hover_since = None;
             s.hovered_player_key = None;
         });
         portrait_col.add_controller(motion);
+
+        // Single click handler to pin/unpin the clicked hero's board popup
+        let st_click = Rc::clone(&state);
+        let pc_click = portrait_col.clone();
+        let click = GestureClick::new();
+        click.connect_released(move |_, _, _, y| {
+            let mut s = st_click.borrow_mut();
+            if !s.config.interactive_lobby_hover {
+                return;
+            }
+            let h = (pc_click.height() as f64).max(1.0);
+            let idx = ((y / h) * 8.0).floor().clamp(0.0, 7.0) as usize;
+            let lobby_src = if s.preview_mode {
+                preview_snapshot().lobby
+            } else {
+                s.last_snapshot.lobby.clone()
+            };
+            if let Some(p) = lobby_src.get(idx) {
+                let pk = player_key(p);
+                if s.pinned_player_key.as_deref() == Some(pk.as_str()) {
+                    s.pinned_player_key = None;
+                } else {
+                    s.pinned_player_key = Some(pk);
+                }
+                s.last_lobby_sig.clear();
+            }
+        });
+        portrait_col.add_controller(click);
     }
 
     // ZONE 3B: HOVER POPUP — Visual Last-Seen Board Cards
@@ -1813,35 +1880,6 @@ fn build_windows(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                         tt.set_margin_bottom(2);
                         tt.set_margin_end(2);
                         slot.add_overlay(&tt);
-                    }
-                    if hv {
-                        let st = Rc::clone(&state);
-                        let pk = pkey.clone();
-                        let motion = EventControllerMotion::new();
-                        motion.connect_enter(move |_, _, _| {
-                            let mut s = st.borrow_mut();
-                            if s.config.overlay_mouseover_trigger_delay_ms == 0 {
-                                s.hovered_player_key = Some(pk.clone());
-                            } else if s.hovered_player_key.as_deref() != Some(pk.as_str()) {
-                                s.pending_hover_key = Some(pk.clone());
-                                s.pending_hover_since = Some(Instant::now());
-                            }
-                        });
-                        slot.add_controller(motion);
-
-                        let st = Rc::clone(&state);
-                        let pk = pkey;
-                        let click = GestureClick::new();
-                        click.connect_released(move |_, _, _, _| {
-                            let mut s = st.borrow_mut();
-                            if s.pinned_player_key.as_deref() == Some(pk.as_str()) {
-                                s.pinned_player_key = None;
-                            } else {
-                                s.pinned_player_key = Some(pk.clone());
-                            }
-                            s.last_lobby_sig.clear();
-                        });
-                        slot.add_controller(click);
                     }
                 }
                 portrait_col.append(&slot);

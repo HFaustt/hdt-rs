@@ -45,7 +45,7 @@ fn default_true() -> bool {
     true
 }
 fn default_delay_ms() -> u64 {
-    250
+    100
 }
 fn default_alert_secs() -> u64 {
     30

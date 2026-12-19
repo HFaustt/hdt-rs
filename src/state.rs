@@ -650,8 +650,15 @@ impl GameTracker {
         let num = value.parse::<i32>().unwrap_or(0);
 
         if let Some(tribe) = normalize_subset_tag(tag) {
-            if num != 0 {
-                self.available_tribes.insert(tribe.to_string());
+            if num != 0 && self.phase != BgPhase::Mulligan {
+                let is_minion = self
+                    .entities
+                    .get(&eid)
+                    .map(|e| e.card_type == 4)
+                    .unwrap_or(false);
+                if is_minion {
+                    self.available_tribes.insert(tribe.to_string());
+                }
             }
         }
 
@@ -1015,6 +1022,7 @@ impl GameTracker {
             .unwrap_or(1);
 
         let local_hero_id = local_hero.map(|h| h.id).unwrap_or(-1);
+        let local_pid_opt = self.local_player_id;
         let mut lobby: Vec<LobbyPlayer> = self
             .entities
             .values()
@@ -1032,7 +1040,19 @@ impl GameTracker {
                     .last_seen_boards
                     .get(&e.id)
                     .or_else(|| self.last_seen_by_card_id.get(&e.card_id));
-                let board = seen.map(|(_, b)| b.clone()).unwrap_or_default();
+                let is_local = e.id == local_hero_id;
+                let board = if is_local {
+                    local_pid_opt
+                        .map(|pid| self.collect_board(pid, db))
+                        .unwrap_or_default()
+                } else {
+                    seen.map(|(_, b)| b.clone()).unwrap_or_default()
+                };
+                let seen_turn = if is_local && !board.is_empty() {
+                    Some(self.turn)
+                } else {
+                    seen.map(|(t, _)| *t)
+                };
                 let main_tribe = dominant_tribe(&board, db);
                 LobbyPlayer {
                     hero_entity_id: e.id,
@@ -1043,9 +1063,9 @@ impl GameTracker {
                     armor: e.armor.max(0),
                     tech_level: e.tech_level.max(1),
                     leaderboard_place: e.leaderboard_place,
-                    is_local: e.id == local_hero_id,
+                    is_local,
                     is_next_opponent: Some(e.id) == self.combat_opponent_hero_id,
-                    last_seen_turn: seen.map(|(t, _)| *t),
+                    last_seen_turn: seen_turn,
                     last_seen_board: board,
                     main_tribe,
                 }
@@ -1180,13 +1200,18 @@ impl LogTailer {
             // On startup attaching to an old session, seek close to end? Actually replay if small
             // (< 15 MB) so you immediately see current match state if launched mid-game.
             let power_path = latest.join("Power.log");
-            if let Ok(meta) = fs::metadata(&power_path) {
-                if meta.len() > 20 * 1024 * 1024 {
-                    self.power_offset = meta.len();
+            if power_path.exists() {
+                // Seek to the LAST `CREATE_GAME` marker so mid-game launches/restarts
+                // ALWAYS restore full match state, players, boards, and combat odds
+                // instantly — even on huge 50-500 MB Power.log files!
+                if let Some(start_off) = find_last_create_game_offset(&power_path) {
+                    self.power_offset = start_off;
                     tracker.status_message = format!(
-                        "Attached to {} (skipped large existing log)",
+                        "Attached to {} (resuming current match)",
                         tracker.active_log_session
                     );
+                } else {
+                    self.power_offset = 0;
                 }
             }
             changed = true;
@@ -1214,6 +1239,61 @@ impl LogTailer {
 
         changed
     }
+}
+
+/// Scans `Power.log` backwards in 512 KB chunks to find the byte offset of the
+/// beginning of the line containing the LAST `GameState.DebugPrintPower() - CREATE_GAME`.
+/// This allows attaching mid-match even on massive 50–500 MB log files in milliseconds.
+fn find_last_create_game_offset(path: &Path) -> Option<u64> {
+    use std::io::Read;
+    const NEEDLE: &[u8] = b"GameState.DebugPrintPower() - CREATE_GAME";
+    const CHUNK: usize = 512 * 1024;
+
+    let mut file = File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len == 0 {
+        return None;
+    }
+
+    let mut end = len;
+    let mut overlap = Vec::new();
+    while end > 0 {
+        let start = end.saturating_sub(CHUNK as u64);
+        let to_read = (end - start) as usize;
+        let mut buf = vec![0u8; to_read];
+        file.seek(SeekFrom::Start(start)).ok()?;
+        file.read_exact(&mut buf).ok()?;
+
+        let mut search_buf = buf;
+        if !overlap.is_empty() {
+            search_buf.extend_from_slice(&overlap);
+        }
+
+        if let Some(pos) = find_last_subslice(&search_buf, NEEDLE) {
+            // Walk back to start of this line
+            let line_start = search_buf[..pos]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map(|p| p + 1)
+                .unwrap_or(0);
+            return Some(start + line_start as u64);
+        }
+
+        // Keep tail bytes in case NEEDLE straddles a chunk boundary
+        let keep = search_buf.len().min(NEEDLE.len() + 128);
+        overlap = search_buf[..keep].to_vec();
+        end = start;
+    }
+    None
+}
+
+fn find_last_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    haystack
+        .windows(needle.len())
+        .rposition(|w| w == needle)
 }
 
 fn find_latest_session_dir(root: &Path) -> Option<PathBuf> {
