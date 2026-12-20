@@ -458,6 +458,53 @@ window.overlay-win {{
     border-color: {accent};
     color: {accent_text};
 }}
+.effect-select-btn {{
+    background-color: rgba(255, 255, 255, 0.07);
+    border: 1px solid {border};
+    border-radius: 8px;
+    padding: 4px 10px;
+    min-height: 26px;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: {text};
+    transition: border-color 140ms ease, background-color 140ms ease;
+}}
+.effect-select-btn:hover {{
+    border-color: {accent};
+    background-color: {accent_hover};
+}}
+.effect-select-active {{
+    background-color: {accent_soft};
+    border-color: {accent};
+    color: {accent_text};
+}}
+.effect-select-menu {{
+    background-color: {popup_bg};
+    border: 1px solid {border};
+    border-radius: 9px;
+    padding: 4px;
+}}
+.effect-option-btn {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 3px 7px;
+    min-height: 22px;
+    font-size: 10px;
+    font-weight: 600;
+    color: {text};
+    transition: background-color 120ms ease, border-color 120ms ease;
+}}
+.effect-option-btn:hover {{
+    background-color: {accent_hover};
+    border-color: {border};
+}}
+.effect-option-active {{
+    background-color: {accent_soft};
+    border-color: {accent};
+    color: {accent_text};
+    font-weight: 800;
+}}
 .tier-pill-btn {{
     background-color: rgba(255, 255, 255, 0.06);
     border: 1px solid {border};

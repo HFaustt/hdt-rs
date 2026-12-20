@@ -46,6 +46,7 @@ pub const ALL_EFFECT_FILTERS: &[&str] = &[
 ];
 
 /// Compact chip labels matching `ALL_EFFECT_FILTERS` for inline overlay filtering.
+#[allow(dead_code)]
 pub fn effect_short_label(effect: &str) -> &'static str {
     match effect {
         "All Effects" => "All",

@@ -644,6 +644,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 s.last_ov_browser_sig.clear();
                 s.last_panel_pool_sig.clear();
             }
+            hud_c.ov_effect_revealer.set_reveal_child(false);
             hud_c.sync_effect_buttons(eff_clone.as_deref());
             let target_idx = eff_clone
                 .as_deref()

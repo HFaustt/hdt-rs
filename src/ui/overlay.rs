@@ -1,9 +1,10 @@
-use crate::card_defs::{effect_short_label, ALL_EFFECT_FILTERS};
+use crate::card_defs::ALL_EFFECT_FILTERS;
 use gtk4::cairo;
 use gtk4::prelude::*;
 use gtk4::{
-    Align, Application, ApplicationWindow, Box as GtkBox, Button, DrawingArea, FlowBox, Label,
-    Orientation, Overlay, PolicyType, ScrolledWindow, SelectionMode,
+    Align, Application, ApplicationWindow, Box as GtkBox, Button, DrawingArea, FlowBox, Grid,
+    Label, Orientation, Overlay, PolicyType, Revealer, RevealerTransitionType, ScrolledWindow,
+    SelectionMode,
 };
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use std::cell::RefCell;
@@ -31,6 +32,8 @@ pub struct OverlayHud {
     pub browser_close_btn: Button,
     pub ov_tribes_box: GtkBox,
     pub ov_tier_buttons: Vec<(Option<u8>, Button)>,
+    pub ov_effect_btn: Button,
+    pub ov_effect_revealer: Revealer,
     pub ov_effect_buttons: Vec<(Option<String>, Button)>,
     pub ov_browser_grid: FlowBox,
     pub opp_card: GtkBox,
@@ -271,22 +274,41 @@ impl OverlayHud {
         }
         browser_card.append(&ov_tier_row);
 
-        // Inline scrollable effect filter chips (replaces layer-shell DropDown popup!)
-        let ov_effect_scroll = ScrolledWindow::new();
-        ov_effect_scroll.set_policy(PolicyType::Automatic, PolicyType::Never);
-        ov_effect_scroll.set_vexpand(false);
-        let ov_effect_box = GtkBox::new(Orientation::Horizontal, 3);
+        // In-surface effect select dropdown (smooth vertical Revealer menu — zero Wayland xdg_popup quirks!)
+        let ov_effect_btn = Button::with_label("Effect: All Effects ▾");
+        ov_effect_btn.add_css_class("effect-select-btn");
+        ov_effect_btn.set_focus_on_click(false);
+        ov_effect_btn.set_can_focus(false);
+        ov_effect_btn.set_hexpand(true);
+        ov_effect_btn.set_tooltip_text(Some("Filter minions by keyword or effect"));
+        browser_card.append(&ov_effect_btn);
+
+        let ov_effect_revealer = Revealer::new();
+        ov_effect_revealer.set_transition_type(RevealerTransitionType::SlideDown);
+        ov_effect_revealer.set_transition_duration(140);
+        ov_effect_revealer.set_reveal_child(false);
+
+        let ov_effect_menu = Grid::new();
+        ov_effect_menu.add_css_class("effect-select-menu");
+        ov_effect_menu.set_column_spacing(3);
+        ov_effect_menu.set_row_spacing(2);
+        ov_effect_menu.set_column_homogeneous(true);
+
         let mut ov_effect_buttons = Vec::new();
         for (idx, &eff) in ALL_EFFECT_FILTERS.iter().enumerate() {
-            let b = Button::with_label(effect_short_label(eff));
-            b.add_css_class("filter-chip");
+            let b = Button::with_label(eff);
+            b.add_css_class("effect-option-btn");
             b.set_focus_on_click(false);
             b.set_can_focus(false);
-            b.set_tooltip_text(Some(eff));
             if idx == 0 {
-                b.add_css_class("filter-chip-active");
+                b.add_css_class("effect-option-active");
             }
-            ov_effect_box.append(&b);
+            if idx == 0 {
+                ov_effect_menu.attach(&b, 0, 0, 2, 1);
+            } else {
+                let zero = (idx - 1) as i32;
+                ov_effect_menu.attach(&b, zero % 2, 1 + (zero / 2), 1, 1);
+            }
             let key = if idx == 0 {
                 None
             } else {
@@ -294,8 +316,21 @@ impl OverlayHud {
             };
             ov_effect_buttons.push((key, b));
         }
-        ov_effect_scroll.set_child(Some(&ov_effect_box));
-        browser_card.append(&ov_effect_scroll);
+        ov_effect_revealer.set_child(Some(&ov_effect_menu));
+        browser_card.append(&ov_effect_revealer);
+
+        {
+            let rev = ov_effect_revealer.clone();
+            let btn = ov_effect_btn.clone();
+            ov_effect_btn.connect_clicked(move |_| {
+                let next = !rev.reveals_child();
+                rev.set_reveal_child(next);
+                if let Some(cur) = btn.label() {
+                    let base = cur.trim_end_matches(['▾', '▴', ' ']);
+                    btn.set_label(&format!("{base} {}", if next { "▴" } else { "▾" }));
+                }
+            });
+        }
 
         let ov_browser_scroll = ScrolledWindow::new();
         ov_browser_scroll.set_vexpand(true);
@@ -402,6 +437,8 @@ impl OverlayHud {
             browser_close_btn,
             ov_tribes_box,
             ov_tier_buttons,
+            ov_effect_btn,
+            ov_effect_revealer,
             ov_effect_buttons,
             ov_browser_grid,
             opp_card,
@@ -434,11 +471,25 @@ impl OverlayHud {
     }
 
     pub fn sync_effect_buttons(&self, selected: Option<&str>) {
+        let open = self.ov_effect_revealer.reveals_child();
+        let arrow = if open { "▴" } else { "▾" };
+        match selected {
+            Some(name) => {
+                self.ov_effect_btn
+                    .set_label(&format!("Effect: {name} {arrow}"));
+                self.ov_effect_btn.add_css_class("effect-select-active");
+            }
+            None => {
+                self.ov_effect_btn
+                    .set_label(&format!("Effect: All Effects {arrow}"));
+                self.ov_effect_btn.remove_css_class("effect-select-active");
+            }
+        }
         for (eff, btn) in &self.ov_effect_buttons {
             if eff.as_deref() == selected {
-                btn.add_css_class("filter-chip-active");
+                btn.add_css_class("effect-option-active");
             } else {
-                btn.remove_css_class("filter-chip-active");
+                btn.remove_css_class("effect-option-active");
             }
         }
     }
