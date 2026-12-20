@@ -12,7 +12,11 @@ namespace HdtRsBridge
         static Race ParseRace(string name)
         {
             if (string.IsNullOrEmpty(name)) return Race.INVALID;
-            switch (name.Trim().ToLowerInvariant())
+            string trimmed = name.Trim();
+            if (trimmed.Length == 0 || char.IsDigit(trimmed[0]) || trimmed[0] == '-' || trimmed[0] == '+')
+                return Race.INVALID;
+
+            switch (trimmed.ToLowerInvariant())
             {
                 case "beast": return Race.BEAST;
                 case "demon": return Race.DEMON;
@@ -26,23 +30,33 @@ namespace HdtRsBridge
                 case "quilboar":
                 case "quillboar": return Race.QUILBOAR;
                 case "undead": return Race.UNDEAD;
+                case "all": return Race.ALL;
                 case "aberration":
                     Race abr;
-                    if (Enum.TryParse<Race>("ABERRATION", true, out abr)) return abr;
+                    if (Enum.TryParse<Race>("ABERRATION", true, out abr) && Enum.IsDefined(typeof(Race), abr))
+                        return abr;
                     return Race.INVALID;
                 default:
                     Race parsed;
-                    if (Enum.TryParse<Race>(name, true, out parsed)) return parsed;
+                    if (Enum.TryParse<Race>(trimmed, true, out parsed) && Enum.IsDefined(typeof(Race), parsed))
+                        return parsed;
                     return Race.INVALID;
             }
+        }
+
+        static int ParseIntSafe(string s, int fallback)
+        {
+            int val;
+            return int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out val) ? val : fallback;
         }
 
         static Minion ParseMinion(Simulator sim, string spec, bool friendly)
         {
             var f = spec.Split(',');
             string cardId = f.Length > 0 ? f[0] : "";
-            int atk = f.Length > 1 ? int.Parse(f[1], CultureInfo.InvariantCulture) : 0;
-            int hp = f.Length > 2 ? int.Parse(f[2], CultureInfo.InvariantCulture) : 1;
+            int atk = f.Length > 1 ? ParseIntSafe(f[1], 0) : 0;
+            int hp = f.Length > 2 ? ParseIntSafe(f[2], 1) : 1;
+            int techLevel = f.Length > 3 ? ParseIntSafe(f[3], 1) : 1;
             bool golden = f.Length > 4 && f[4] == "1";
             bool taunt = f.Length > 5 && f[5] == "1";
             bool ds = f.Length > 6 && f[6] == "1";
@@ -58,7 +72,7 @@ namespace HdtRsBridge
             if (!string.IsNullOrEmpty(cardId))
             {
                 try { m = sim.MinionFactory.CreateFromCardId(cardId, friendly); } catch { m = null; }
-                if (m == null && cardId.EndsWith("_G"))
+                if (m == null && cardId.EndsWith("_G", StringComparison.Ordinal))
                 {
                     try { m = sim.MinionFactory.CreateFromCardId(cardId.Substring(0, cardId.Length - 2), friendly); }
                     catch { m = null; }
@@ -68,6 +82,7 @@ namespace HdtRsBridge
 
             m.baseAttack = Math.Max(0, atk);
             m.baseHealth = Math.Max(1, hp);
+            if (m.tier <= 0 && techLevel > 0) m.tier = techLevel;
             if (golden) m.golden = true;
             m.taunt = taunt;
             m.div = ds ? 1 : 0;
@@ -81,21 +96,42 @@ namespace HdtRsBridge
             return m;
         }
 
+        static string Sanitize(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.Replace('\t', ' ').Replace('\n', ' ').Replace('\r', ' ');
+        }
+
         static string HandleLine(string line)
         {
+            if (line == "PING")
+                return "PONG\t1.1";
+
             var parts = line.Split('\t');
             if (parts.Length < 13 || parts[0] != "SIM")
                 return "ERR\tbad request";
 
-            int fTier = Math.Max(1, int.Parse(parts[1], CultureInfo.InvariantCulture));
-            int oTier = Math.Max(1, int.Parse(parts[2], CultureInfo.InvariantCulture));
-            int fHp = Math.Max(1, int.Parse(parts[3], CultureInfo.InvariantCulture));
-            int oHp = Math.Max(1, int.Parse(parts[4], CultureInfo.InvariantCulture));
-            int turn = Math.Max(1, int.Parse(parts[5], CultureInfo.InvariantCulture));
-            int dmgCap = int.Parse(parts[6], CultureInfo.InvariantCulture);
+            int fTier, oTier, fHp, oHp, turn, dmgCap, iters, maxMs;
+            if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out fTier) ||
+                !int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out oTier) ||
+                !int.TryParse(parts[3], NumberStyles.Integer, CultureInfo.InvariantCulture, out fHp) ||
+                !int.TryParse(parts[4], NumberStyles.Integer, CultureInfo.InvariantCulture, out oHp) ||
+                !int.TryParse(parts[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out turn) ||
+                !int.TryParse(parts[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out dmgCap) ||
+                !int.TryParse(parts[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out iters) ||
+                !int.TryParse(parts[9], NumberStyles.Integer, CultureInfo.InvariantCulture, out maxMs))
+            {
+                return "ERR\tinvalid numeric field";
+            }
+
+            fTier = Math.Max(1, fTier);
+            oTier = Math.Max(1, oTier);
+            fHp = Math.Max(1, fHp);
+            oHp = Math.Max(1, oHp);
+            turn = Math.Max(1, turn);
             bool isDuos = parts[7] == "1";
-            int iters = Math.Max(100, int.Parse(parts[8], CultureInfo.InvariantCulture));
-            int maxMs = Math.Max(200, int.Parse(parts[9], CultureInfo.InvariantCulture));
+            iters = Math.Max(100, iters);
+            maxMs = Math.Max(200, maxMs);
 
             var races = new List<Race>();
             if (!string.IsNullOrEmpty(parts[10]))
@@ -117,8 +153,6 @@ namespace HdtRsBridge
             input.availableRaces = races;
 
             var sim = new Simulator();
-            sim.MinionFactory.InitializeMinionPools(races, fTier, oTier, null, turn, isDuos);
-
             if (!string.IsNullOrEmpty(parts[11]))
             {
                 foreach (var ms in parts[11].Split('|'))
@@ -132,7 +166,7 @@ namespace HdtRsBridge
                         input.Opponent.Side.Add(ParseMinion(sim, ms, false));
             }
 
-            int threads = Math.Max(1, Math.Min(4, Environment.ProcessorCount));
+            int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount));
             var runner = new SimulationRunner();
             var output = runner.SimulateMultiThreaded(input, iters, threads, maxMs)
                                .GetAwaiter().GetResult();
@@ -160,7 +194,7 @@ namespace HdtRsBridge
                 output.theirDeathRate,
                 maxFor,
                 maxAgainst,
-                output.myExitCondition
+                Sanitize(output.myExitCondition.ToString())
             );
         }
 
@@ -173,11 +207,11 @@ namespace HdtRsBridge
                 string resp;
                 try
                 {
-                    resp = HandleLine(line);
+                    resp = HandleLine(line.TrimEnd('\r'));
                 }
                 catch (Exception ex)
                 {
-                    resp = "ERR\t" + (ex.GetType().Name + ": " + ex.Message).Replace('\t', ' ').Replace('\n', ' ');
+                    resp = "ERR\t" + Sanitize(ex.GetType().Name + ": " + ex.Message);
                 }
                 Console.WriteLine(resp);
                 Console.Out.Flush();

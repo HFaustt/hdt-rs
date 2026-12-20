@@ -2,41 +2,40 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum OverlayPosition {
+    #[default]
     TopRight,
     TopLeft,
     BottomRight,
     BottomLeft,
 }
 
-impl Default for OverlayPosition {
-    fn default() -> Self {
-        Self::TopRight
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum OverlayTheme {
+    #[default]
     Dark,
     Classic,
     Frost,
     Minimal,
 }
 
-impl Default for OverlayTheme {
-    fn default() -> Self {
-        Self::Dark
-    }
-}
-
 impl OverlayTheme {
-    pub fn label(&self) -> &'static str {
+    pub fn from_index(idx: u32) -> Self {
+        match idx {
+            1 => Self::Classic,
+            2 => Self::Frost,
+            3 => Self::Minimal,
+            _ => Self::Dark,
+        }
+    }
+
+    pub fn to_index(self) -> u32 {
         match self {
-            Self::Dark => "Dark",
-            Self::Classic => "Classic",
-            Self::Frost => "Frost",
-            Self::Minimal => "Minimal",
+            Self::Dark => 0,
+            Self::Classic => 1,
+            Self::Frost => 2,
+            Self::Minimal => 3,
         }
     }
 }
@@ -44,44 +43,90 @@ impl OverlayTheme {
 fn default_true() -> bool {
     true
 }
-fn default_delay_ms() -> u64 {
+fn default_opacity() -> f64 {
+    0.92
+}
+fn default_sim_iters() -> usize {
+    4000
+}
+fn default_poll_ms() -> u64 {
     100
+}
+fn default_delay_ms() -> u64 {
+    150
 }
 fn default_alert_secs() -> u64 {
     30
 }
+pub const DEFAULT_COL_X: f64 = 0.092;
+pub const DEFAULT_COL_Y: f64 = 0.175;
+pub const DEFAULT_COL_W: f64 = 0.048;
+pub const DEFAULT_COL_H: f64 = 0.675;
 fn default_col_x() -> f64 {
-    0.092
+    DEFAULT_COL_X
 }
 fn default_col_y() -> f64 {
-    0.175
+    DEFAULT_COL_Y
 }
 fn default_col_w() -> f64 {
-    0.048
+    DEFAULT_COL_W
 }
 fn default_col_h() -> f64 {
-    0.675
+    DEFAULT_COL_H
+}
+fn default_hs_dir() -> PathBuf {
+    default_paths().0
+}
+fn default_hs_logs_dir() -> PathBuf {
+    default_paths().1
+}
+fn default_hs_appdata_dir() -> PathBuf {
+    default_paths().2
+}
+fn default_local_card_defs() -> Option<PathBuf> {
+    default_paths().3
+}
+
+fn default_paths() -> (PathBuf, PathBuf, PathBuf, Option<PathBuf>) {
+    let home = std::env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."));
+    let prefix = detect_battlenet_prefix(&home);
+    let hs_dir = prefix.join("drive_c/Program Files (x86)/Hearthstone");
+    let hs_logs = hs_dir.join("Logs");
+    let hs_appdata = detect_wine_user_dir(&prefix).join("AppData/Local/Blizzard/Hearthstone");
+    let local_xml = detect_hdt_card_defs(&prefix);
+    (hs_dir, hs_logs, hs_appdata, local_xml)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default = "default_hs_dir")]
     pub hearthstone_dir: PathBuf,
+    #[serde(default = "default_hs_logs_dir")]
     pub hearthstone_logs_dir: PathBuf,
+    #[serde(default = "default_hs_appdata_dir")]
     pub hearthstone_appdata_dir: PathBuf,
+    #[serde(default = "default_local_card_defs")]
     pub local_card_defs_path: Option<PathBuf>,
+    #[serde(default)]
     pub overlay_position: OverlayPosition,
+    #[serde(default = "default_opacity")]
     pub overlay_opacity: f64,
+    #[serde(default = "default_true")]
     pub click_through: bool,
+    #[serde(default = "default_sim_iters")]
     pub sim_iterations: usize,
+    #[serde(default = "default_true")]
     pub auto_manage_log_config: bool,
+    #[serde(default = "default_true")]
     pub auto_fetch_cards: bool,
+    #[serde(default = "default_true")]
     pub show_lobby_in_overlay: bool,
     #[serde(default = "default_true")]
     pub show_opponent_board_hud: bool,
     #[serde(default = "default_true")]
     pub show_friendly_board_hud: bool,
-    #[serde(default = "default_true")]
-    pub show_turn_timer: bool,
     #[serde(default = "default_true")]
     pub only_show_over_hearthstone: bool,
     #[serde(default = "default_true")]
@@ -96,8 +141,6 @@ pub struct AppConfig {
     pub show_bobs_buddy_during_shopping: bool,
     #[serde(default = "default_true")]
     pub show_leaderboard_tier_and_tribe: bool,
-    #[serde(default)]
-    pub always_show_tier_and_tribe: bool,
     #[serde(default = "default_delay_ms")]
     pub overlay_mouseover_trigger_delay_ms: u64,
     #[serde(default = "default_true")]
@@ -133,45 +176,35 @@ pub struct AppConfig {
     #[serde(default = "default_col_h")]
     pub portrait_col_h: f64,
 
+    #[serde(default = "default_poll_ms")]
     pub poll_interval_ms: u64,
 }
 
 impl Default for AppConfig {
     fn default() -> Self {
-        let home = std::env::var("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("."));
-
-        let prefix = detect_battlenet_prefix(&home);
-        let hearthstone_dir = prefix.join("drive_c/Program Files (x86)/Hearthstone");
-        let hearthstone_logs_dir = hearthstone_dir.join("Logs");
-        let hearthstone_appdata_dir =
-            detect_wine_user_dir(&prefix).join("AppData/Local/Blizzard/Hearthstone");
-        let local_card_defs_path = detect_hdt_card_defs(&prefix);
-
+        let (hearthstone_dir, hearthstone_logs_dir, hearthstone_appdata_dir, local_card_defs_path) =
+            default_paths();
         Self {
             hearthstone_dir,
             hearthstone_logs_dir,
             hearthstone_appdata_dir,
             local_card_defs_path,
             overlay_position: OverlayPosition::TopRight,
-            overlay_opacity: 0.92,
+            overlay_opacity: default_opacity(),
             click_through: true,
-            sim_iterations: 2000,
+            sim_iterations: default_sim_iters(),
             auto_manage_log_config: true,
             auto_fetch_cards: true,
             show_lobby_in_overlay: true,
             show_opponent_board_hud: true,
             show_friendly_board_hud: true,
-            show_turn_timer: true,
             only_show_over_hearthstone: true,
             interactive_lobby_hover: true,
             overlay_theme: OverlayTheme::Dark,
             show_bobs_buddy_during_combat: true,
             show_bobs_buddy_during_shopping: true,
             show_leaderboard_tier_and_tribe: true,
-            always_show_tier_and_tribe: false,
-            overlay_mouseover_trigger_delay_ms: 250,
+            overlay_mouseover_trigger_delay_ms: default_delay_ms(),
             show_minion_browser_button: true,
             show_tavern_tier_7: false,
             pinned_minions: Vec::new(),
@@ -182,20 +215,61 @@ impl Default for AppConfig {
             show_session_recap_tribes_banned: true,
             hide_timers: false,
             timer_alert: true,
-            timer_alert_seconds: 30,
-            portrait_col_x: default_col_x(),
-            portrait_col_y: default_col_y(),
-            portrait_col_w: default_col_w(),
-            portrait_col_h: default_col_h(),
-            poll_interval_ms: 100,
+            timer_alert_seconds: default_alert_secs(),
+            portrait_col_x: DEFAULT_COL_X,
+            portrait_col_y: DEFAULT_COL_Y,
+            portrait_col_w: DEFAULT_COL_W,
+            portrait_col_h: DEFAULT_COL_H,
+            poll_interval_ms: default_poll_ms(),
         }
     }
 }
 
+/// Atomically writes bytes to `path` using a PID-unique temporary sibling file + rename.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| format!("create dir {}: {e}", parent.display()))?;
+    let fname = path
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let tmp = parent.join(format!(".{fname}.{}.tmp", std::process::id()));
+    fs::write(&tmp, bytes).map_err(|e| format!("write temp {}: {e}", tmp.display()))?;
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("rename {} -> {}: {e}", tmp.display(), path.display()));
+    }
+    Ok(())
+}
+
+/// Backs up a corrupt file before overwriting it with defaults.
+pub fn backup_corrupt_file(path: &Path) {
+    if !path.exists() {
+        return;
+    }
+    let backup = path.with_extension("corrupt.bak");
+    if let Err(e) = fs::copy(path, &backup) {
+        eprintln!("Warning: could not back up {}: {e}", path.display());
+    } else {
+        eprintln!(
+            "Warning: backed up unreadable {} -> {}",
+            path.display(),
+            backup.display()
+        );
+    }
+}
+
 fn detect_battlenet_prefix(home: &Path) -> PathBuf {
+    if let Ok(wp) = std::env::var("WINEPREFIX") {
+        let p = PathBuf::from(wp);
+        if p.join("drive_c/Program Files (x86)/Hearthstone").exists() {
+            return p;
+        }
+    }
     let candidates = [
         home.join("Games/battlenet"),
         home.join("Games/battle-net"),
+        home.join("Games/heroic/Prefixes/default/Battle.net"),
         home.join(".wine"),
     ];
     for c in candidates {
@@ -243,8 +317,9 @@ fn detect_hdt_card_defs(prefix: &Path) -> Option<PathBuf> {
 
 pub fn config_dir() -> PathBuf {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("hdt-rs");
+        let p = PathBuf::from(&xdg);
+        if !xdg.is_empty() && p.is_absolute() {
+            return p.join("hdt-rs");
         }
     }
     let home = std::env::var("HOME")
@@ -255,8 +330,9 @@ pub fn config_dir() -> PathBuf {
 
 pub fn data_dir() -> PathBuf {
     if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("hdt-rs");
+        let p = PathBuf::from(&xdg);
+        if !xdg.is_empty() && p.is_absolute() {
+            return p.join("hdt-rs");
         }
     }
     let home = std::env::var("HOME")
@@ -270,24 +346,46 @@ pub fn config_path() -> PathBuf {
 }
 
 impl AppConfig {
-    pub fn load_or_create() -> Self {
+    /// Loads existing config without mutating disk (safe for `--help` / `--check-config`).
+    pub fn load_readonly() -> Self {
         let path = config_path();
         if let Ok(text) = fs::read_to_string(&path) {
             if let Ok(cfg) = toml::from_str::<AppConfig>(&text) {
                 return cfg;
             }
+            eprintln!("Warning: failed to parse {}, using defaults", path.display());
+        }
+        Self::default()
+    }
+
+    pub fn load_or_create() -> Self {
+        let path = config_path();
+        if let Ok(text) = fs::read_to_string(&path) {
+            match toml::from_str::<AppConfig>(&text) {
+                Ok(cfg) => return cfg,
+                Err(e) => {
+                    eprintln!("Warning: corrupt config ({e})");
+                    backup_corrupt_file(&path);
+                }
+            }
         }
         let cfg = Self::default();
-        let _ = cfg.save();
+        if let Err(e) = cfg.save() {
+            eprintln!("Warning: failed to save config: {e}");
+        }
         cfg
     }
 
     pub fn save(&self) -> Result<(), String> {
-        let dir = config_dir();
-        fs::create_dir_all(&dir).map_err(|e| format!("create config dir: {e}"))?;
         let text = toml::to_string_pretty(self).map_err(|e| format!("serialize config: {e}"))?;
-        fs::write(config_path(), text).map_err(|e| format!("write config: {e}"))?;
-        Ok(())
+        write_atomic(&config_path(), text.as_bytes())
+    }
+
+    pub fn reset_portrait_calibration(&mut self) {
+        self.portrait_col_x = DEFAULT_COL_X;
+        self.portrait_col_y = DEFAULT_COL_Y;
+        self.portrait_col_w = DEFAULT_COL_W;
+        self.portrait_col_h = DEFAULT_COL_H;
     }
 
     pub fn log_config_path(&self) -> PathBuf {
@@ -304,7 +402,6 @@ impl AppConfig {
         } else {
             self.pinned_minions.push(card_id.to_string());
         }
-        let _ = self.save();
     }
 }
 
@@ -330,8 +427,7 @@ pub fn ensure_hearthstone_log_configs(cfg: &AppConfig) -> Result<Vec<String>, St
         let mut needs_write = existing.trim().is_empty();
 
         for (section, verbose) in REQUIRED_LOG_SECTIONS {
-            let header = format!("[{section}]");
-            if !existing.contains(&header) {
+            if !has_section_header(&existing, section) {
                 needs_write = true;
                 break;
             }
@@ -347,8 +443,7 @@ pub fn ensure_hearthstone_log_configs(cfg: &AppConfig) -> Result<Vec<String>, St
 
         if needs_write {
             let content = build_log_config(&existing);
-            fs::write(&log_cfg_path, content)
-                .map_err(|e| format!("write {}: {e}", log_cfg_path.display()))?;
+            write_atomic(&log_cfg_path, content.as_bytes())?;
             actions.push(format!("Updated {}", log_cfg_path.display()));
         } else {
             actions.push("log.config is up to date".to_string());
@@ -364,40 +459,8 @@ pub fn ensure_hearthstone_log_configs(cfg: &AppConfig) -> Result<Vec<String>, St
         let client_cfg_path = cfg.client_config_path();
         let existing = fs::read_to_string(&client_cfg_path).unwrap_or_default();
         if !section_has_kv(&existing, "Log", "FileSizeLimit.Int", "-1") {
-            let mut content = existing.trim_end().to_string();
-            if content.contains("[Log]") {
-                let mut out = String::new();
-                let mut in_log = false;
-                let mut replaced = false;
-                for line in existing.lines() {
-                    let trimmed = line.trim();
-                    if trimmed.starts_with('[') && trimmed.ends_with(']') {
-                        if in_log && !replaced {
-                            out.push_str("FileSizeLimit.Int=-1\n");
-                            replaced = true;
-                        }
-                        in_log = trimmed == "[Log]";
-                    }
-                    if in_log && trimmed.starts_with("FileSizeLimit.Int") {
-                        out.push_str("FileSizeLimit.Int=-1\n");
-                        replaced = true;
-                        continue;
-                    }
-                    out.push_str(line.trim_end_matches('\r'));
-                    out.push('\n');
-                }
-                if in_log && !replaced {
-                    out.push_str("FileSizeLimit.Int=-1\n");
-                }
-                content = out;
-            } else {
-                if !content.is_empty() {
-                    content.push('\n');
-                }
-                content.push_str("[Log]\nFileSizeLimit.Int=-1\n");
-            }
-            fs::write(&client_cfg_path, content)
-                .map_err(|e| format!("write {}: {e}", client_cfg_path.display()))?;
+            let content = update_client_config(&existing);
+            write_atomic(&client_cfg_path, content.as_bytes())?;
             actions.push(format!("Updated {}", client_cfg_path.display()));
         } else {
             actions.push("client.config is up to date".to_string());
@@ -405,6 +468,11 @@ pub fn ensure_hearthstone_log_configs(cfg: &AppConfig) -> Result<Vec<String>, St
     }
 
     Ok(actions)
+}
+
+fn has_section_header(text: &str, section: &str) -> bool {
+    let target = format!("[{section}]");
+    text.lines().any(|line| line.trim() == target)
 }
 
 fn section_has_kv(text: &str, section: &str, key: &str, val: &str) -> bool {
@@ -425,6 +493,46 @@ fn section_has_kv(text: &str, section: &str, key: &str, val: &str) -> bool {
         }
     }
     false
+}
+
+fn update_client_config(existing: &str) -> String {
+    if has_section_header(existing, "Log") {
+        let mut out = String::new();
+        let mut in_log = false;
+        let mut replaced = false;
+        for line in existing.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                if in_log && !replaced {
+                    out.push_str("FileSizeLimit.Int=-1\n");
+                    replaced = true;
+                }
+                in_log = trimmed == "[Log]";
+            }
+            if in_log {
+                if let Some((k, _)) = trimmed.split_once('=') {
+                    if k.trim().eq_ignore_ascii_case("FileSizeLimit.Int") {
+                        out.push_str("FileSizeLimit.Int=-1\n");
+                        replaced = true;
+                        continue;
+                    }
+                }
+            }
+            out.push_str(line.trim_end_matches('\r'));
+            out.push('\n');
+        }
+        if in_log && !replaced {
+            out.push_str("FileSizeLimit.Int=-1\n");
+        }
+        out
+    } else {
+        let mut content = existing.trim_end().to_string();
+        if !content.is_empty() {
+            content.push('\n');
+        }
+        content.push_str("[Log]\nFileSizeLimit.Int=-1\n");
+        content
+    }
 }
 
 fn build_log_config(existing: &str) -> String {
@@ -530,5 +638,21 @@ mod tests {
         assert!(out.contains("Foo=Bar"));
         assert!(section_has_kv(&out, "Power", "Verbose", "True"));
         assert!(section_has_kv(&out, "LoadingScreen", "FilePrinting", "True"));
+    }
+
+    #[test]
+    fn partial_toml_uses_defaults_without_error() {
+        let parsed: AppConfig = toml::from_str("overlay_opacity = 0.75\n").unwrap();
+        assert!((parsed.overlay_opacity - 0.75).abs() < 1e-6);
+        assert_eq!(parsed.overlay_mouseover_trigger_delay_ms, default_delay_ms());
+        assert_eq!(parsed.overlay_theme, OverlayTheme::Dark);
+    }
+
+    #[test]
+    fn client_config_updates_exact_key_only() {
+        let input = "[Log]\nFileSizeLimit.Int=100\nOther=1\n";
+        let out = update_client_config(input);
+        assert!(section_has_kv(&out, "Log", "FileSizeLimit.Int", "-1"));
+        assert!(section_has_kv(&out, "Log", "Other", "1"));
     }
 }

@@ -169,12 +169,21 @@ pub fn parse_power_line(line: &str) -> Option<PowerEvent> {
 }
 
 fn find_block_entity_end(s: &str) -> usize {
-    for marker in [" EffectCardId=", " Target=", " SubOption=", " TriggerKeyword="] {
+    let mut end = s.len();
+    for marker in [
+        " EffectCardId=",
+        " EffectIndex=",
+        " Target=",
+        " SubOption=",
+        " TriggerKeyword=",
+    ] {
         if let Some(idx) = s.find(marker) {
-            return idx;
+            if idx < end {
+                end = idx;
+            }
         }
     }
-    s.len()
+    end
 }
 
 fn split_before_tag(s: &str) -> Option<(&str, &str)> {
@@ -190,12 +199,23 @@ fn split_tag_value(s: &str) -> Option<(&str, &str)> {
 }
 
 fn extract_kv<'a>(s: &'a str, key: &str) -> Option<&'a str> {
-    let idx = s.find(key)?;
-    let after = &s[idx + key.len()..];
-    let end = after
-        .find(|c: char| c.is_whitespace() || c == ']')
-        .unwrap_or(after.len());
-    Some(&after[..end])
+    let trimmed_key = key.trim_start();
+    let mut offset = 0;
+    while let Some(rel) = s[offset..].find(trimmed_key) {
+        let idx = offset + rel;
+        let valid_boundary = idx == 0
+            || s.as_bytes()[idx - 1].is_ascii_whitespace()
+            || s.as_bytes()[idx - 1] == b'[';
+        if valid_boundary {
+            let after = &s[idx + trimmed_key.len()..];
+            let end = after
+                .find(|c: char| c.is_whitespace() || c == ']')
+                .unwrap_or(after.len());
+            return Some(&after[..end]);
+        }
+        offset = idx + trimmed_key.len();
+    }
+    None
 }
 
 pub fn parse_entity_ref(raw: &str) -> EntityRef {

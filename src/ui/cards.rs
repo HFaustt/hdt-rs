@@ -1,0 +1,519 @@
+use crate::art_cache::{ArtCache, ArtKind, ArtPriority};
+use crate::card_defs::{race_short, CardInfo};
+use crate::history::CompletedMatch;
+use crate::state::{LobbyPlayer, MinionSnapshot};
+use gtk4::gdk_pixbuf::{InterpType, Pixbuf};
+use gtk4::prelude::*;
+use gtk4::{Align, Box as GtkBox, Button, DrawingArea, GestureClick, Label, Orientation, Overlay};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::Path;
+
+const MAX_PIXBUF_CACHE_ENTRIES: usize = 600;
+
+thread_local! {
+    /// On-main-thread decoded & cover-cropped `Pixbuf` cache so scrolling/hovering never re-decodes disk files.
+    static PIXBUF_CACHE: RefCell<HashMap<(ArtKind, String, i32, i32), Pixbuf>> =
+        RefCell::new(HashMap::new());
+}
+
+fn load_cropped_pixbuf(
+    kind: ArtKind,
+    card_id: &str,
+    path: &Path,
+    target_w: i32,
+    target_h: i32,
+) -> Option<Pixbuf> {
+    let key = (kind, card_id.to_string(), target_w, target_h);
+    if let Some(cached) = PIXBUF_CACHE.with(|c| c.borrow().get(&key).cloned()) {
+        return Some(cached);
+    }
+    let src = Pixbuf::from_file(path).ok()?;
+    let pw = src.width() as f64;
+    let ph = src.height() as f64;
+    if pw <= 0.0 || ph <= 0.0 || target_w <= 0 || target_h <= 0 {
+        return None;
+    }
+
+    // Cover-crop with slight zoom to trim white sidebars on 256x card JPGs
+    let zoom = if matches!(kind, ArtKind::Portrait) {
+        1.14
+    } else {
+        1.02
+    };
+    let scale = ((target_w as f64) / pw).max((target_h as f64) / ph) * zoom;
+    let sw = (pw * scale).ceil().max(target_w as f64) as i32;
+    let sh = (ph * scale).ceil().max(target_h as f64) as i32;
+    let scaled = src.scale_simple(sw, sh, InterpType::Bilinear)?;
+
+    let crop_x = ((sw - target_w) / 2).clamp(0, (sw - target_w).max(0));
+    let y_bias = if matches!(kind, ArtKind::Portrait) {
+        0.34 // keep hero/minion heads framed near upper center
+    } else {
+        0.50
+    };
+    let crop_y = (((sh - target_h) as f64) * y_bias)
+        .round()
+        .clamp(0.0, (sh - target_h).max(0) as f64) as i32;
+    let cropped = Pixbuf::new(
+        scaled.colorspace(),
+        scaled.has_alpha(),
+        scaled.bits_per_sample(),
+        target_w,
+        target_h,
+    )?;
+    scaled.copy_area(crop_x, crop_y, target_w, target_h, &cropped, 0, 0);
+
+    PIXBUF_CACHE.with(|c| {
+        let mut map = c.borrow_mut();
+        if map.len() >= MAX_PIXBUF_CACHE_ENTRIES {
+            map.clear();
+        }
+        map.insert(key, cropped.clone());
+    });
+    Some(cropped)
+}
+
+pub fn make_cropped_art(
+    kind: ArtKind,
+    card_id: &str,
+    path: Option<&Path>,
+    width: i32,
+    height: i32,
+    radius: f64,
+    placeholder_text: &str,
+) -> DrawingArea {
+    let area = DrawingArea::new();
+    area.set_content_width(width);
+    area.set_content_height(height);
+    area.set_hexpand(false);
+    area.set_vexpand(false);
+
+    let pixbuf = path.and_then(|p| load_cropped_pixbuf(kind, card_id, p, width, height));
+    let ph = placeholder_text.to_string();
+
+    area.set_draw_func(move |_, cr, w, h| {
+        let wf = w as f64;
+        let hf = h as f64;
+        let r = radius.min(wf / 2.0).min(hf / 2.0);
+        if r > 0.0 {
+            let deg = std::f64::consts::PI / 180.0;
+            cr.new_sub_path();
+            cr.arc(wf - r, r, r, -90.0 * deg, 0.0);
+            cr.arc(wf - r, hf - r, r, 0.0, 90.0 * deg);
+            cr.arc(r, hf - r, r, 90.0 * deg, 180.0 * deg);
+            cr.arc(r, r, r, 180.0 * deg, 270.0 * deg);
+            cr.close_path();
+            cr.clip();
+        }
+        if let Some(ref pb) = pixbuf {
+            cr.set_source_pixbuf(pb, 0.0, 0.0);
+            let _ = cr.paint();
+            return;
+        }
+        cr.set_source_rgba(0.08, 0.10, 0.16, 0.92);
+        cr.rectangle(0.0, 0.0, wf, hf);
+        let _ = cr.fill();
+        if !ph.is_empty() {
+            cr.set_source_rgba(0.58, 0.64, 0.72, 0.9);
+            cr.set_font_size(12.0);
+            if let Ok(ext) = cr.text_extents(&ph) {
+                cr.move_to((wf - ext.width()) / 2.0, (hf + ext.height()) / 2.0);
+                let _ = cr.show_text(&ph);
+            }
+        }
+    });
+    area
+}
+
+/// Visual Hearthstone card widget for the Minion Pool grids.
+/// Clicking calls `on_toggle_pin` which updates the card's pin badge & CSS class in place!
+pub fn make_pool_card(
+    c: &CardInfo,
+    art_path: Option<&Path>,
+    pinned: bool,
+    width: i32,
+    height: i32,
+    on_toggle_pin: impl Fn(&str) -> bool + 'static,
+) -> GtkBox {
+    let card = GtkBox::new(Orientation::Vertical, 2);
+    card.add_css_class("hs-card");
+    if pinned {
+        card.add_css_class("hs-card-golden");
+    }
+    if c.divine_shield {
+        card.add_css_class("hs-card-ds");
+    }
+    if c.taunt {
+        card.add_css_class("hs-card-taunt");
+    }
+    card.set_size_request(width, height);
+    card.set_hexpand(false);
+    card.set_vexpand(false);
+    card.set_tooltip_text(Some(&format!(
+        "{} (Tier {} · {}/{})\n{}",
+        c.name, c.tech_level, c.atk, c.health, c.clean_text
+    )));
+
+    let art_w = width - 10;
+    let art_h = (height as f64 * 0.42).round() as i32;
+    let art_ov = Overlay::new();
+    art_ov.set_child(Some(&make_cropped_art(
+        ArtKind::Portrait,
+        &c.id,
+        art_path,
+        art_w,
+        art_h,
+        6.0,
+        "?",
+    )));
+
+    let tier_pip = Label::new(Some(&format!("★{}", c.tech_level)));
+    tier_pip.add_css_class("hs-tier-pip");
+    tier_pip.set_halign(Align::Start);
+    tier_pip.set_valign(Align::Start);
+    tier_pip.set_margin_top(2);
+    tier_pip.set_margin_start(2);
+    art_ov.add_overlay(&tier_pip);
+
+    let pin_pip = Label::new(Some("PIN"));
+    pin_pip.add_css_class("hs-pin-pip");
+    pin_pip.set_halign(Align::End);
+    pin_pip.set_valign(Align::Start);
+    pin_pip.set_margin_top(2);
+    pin_pip.set_margin_end(2);
+    pin_pip.set_visible(pinned);
+    art_ov.add_overlay(&pin_pip);
+    card.append(&art_ov);
+
+    let name = Label::new(Some(&truncate(&c.name, 16)));
+    name.add_css_class("hs-card-name");
+    name.set_max_width_chars(15);
+    card.append(&name);
+
+    let tags = c.keyword_tags();
+    if !tags.is_empty() {
+        let kw_row = GtkBox::new(Orientation::Horizontal, 2);
+        kw_row.set_halign(Align::Center);
+        for t in tags.into_iter().take(4) {
+            let p = Label::new(Some(t));
+            p.add_css_class("hs-kw-pill");
+            kw_row.append(&p);
+        }
+        card.append(&kw_row);
+    }
+
+    let snippet = Label::new(Some(&truncate(&c.clean_text, 48)));
+    snippet.add_css_class("hs-card-text");
+    snippet.set_wrap(true);
+    snippet.set_max_width_chars(16);
+    snippet.set_lines(2);
+    snippet.set_vexpand(true);
+    snippet.set_valign(Align::Center);
+    card.append(&snippet);
+
+    let stats_row = GtkBox::new(Orientation::Horizontal, 2);
+    let atk = Label::new(Some(&format!("{}", c.atk)));
+    atk.add_css_class("hs-stat-atk");
+    let tribe_txt = c.subsets.first().map(|s| race_short(s)).unwrap_or("");
+    let tribe = Label::new(Some(tribe_txt));
+    tribe.add_css_class("hs-tribe-mini");
+    tribe.set_hexpand(true);
+    let hp = Label::new(Some(&format!("{}", c.health)));
+    hp.add_css_class("hs-stat-hp");
+    stats_row.append(&atk);
+    stats_row.append(&tribe);
+    stats_row.append(&hp);
+    card.append(&stats_row);
+
+    let cid = c.id.clone();
+    let card_ref = card.clone();
+    let pin_ref = pin_pip.clone();
+    let click = GestureClick::new();
+    click.connect_released(move |_, _, _, _| {
+        let now_pinned = on_toggle_pin(&cid);
+        if now_pinned {
+            card_ref.add_css_class("hs-card-golden");
+        } else {
+            card_ref.remove_css_class("hs-card-golden");
+        }
+        pin_ref.set_visible(now_pinned);
+    });
+    card.add_controller(click);
+    card
+}
+
+pub fn make_visual_card(m: &MinionSnapshot, art_path: Option<&Path>) -> GtkBox {
+    let card = GtkBox::new(Orientation::Vertical, 2);
+    card.add_css_class("hs-card");
+    if m.is_golden {
+        card.add_css_class("hs-card-golden");
+    }
+    if m.divine_shield {
+        card.add_css_class("hs-card-ds");
+    }
+    if m.taunt {
+        card.add_css_class("hs-card-taunt");
+    }
+    card.set_size_request(92, 122);
+    card.set_hexpand(false);
+    card.set_vexpand(false);
+
+    let art_ov = Overlay::new();
+    art_ov.set_child(Some(&make_cropped_art(
+        ArtKind::Portrait,
+        &m.card_id,
+        art_path,
+        84,
+        60,
+        5.0,
+        "?",
+    )));
+
+    let tier_pip = Label::new(Some(&format!("★{}", m.tech_level)));
+    tier_pip.add_css_class("hs-tier-pip");
+    tier_pip.set_halign(Align::Start);
+    tier_pip.set_valign(Align::Start);
+    tier_pip.set_margin_top(2);
+    tier_pip.set_margin_start(2);
+    art_ov.add_overlay(&tier_pip);
+
+    if m.is_golden {
+        let g = Label::new(Some("G"));
+        g.add_css_class("hs-tier-pip");
+        g.set_halign(Align::End);
+        g.set_valign(Align::Start);
+        g.set_margin_top(2);
+        g.set_margin_end(2);
+        art_ov.add_overlay(&g);
+    }
+    card.append(&art_ov);
+
+    let name = Label::new(Some(&truncate(&m.name, 13)));
+    name.add_css_class("hs-card-name");
+    name.set_max_width_chars(12);
+    card.append(&name);
+
+    let kw_row = GtkBox::new(Orientation::Horizontal, 2);
+    kw_row.set_halign(Align::Center);
+    kw_row.set_vexpand(true);
+    let mut kws = Vec::new();
+    if m.taunt {
+        kws.push("T");
+    }
+    if m.divine_shield {
+        kws.push("DS");
+    }
+    if m.poisonous {
+        kws.push("PSN");
+    } else if m.venomous {
+        kws.push("VNM");
+    }
+    if m.reborn {
+        kws.push("RB");
+    }
+    if m.mega_windfury {
+        kws.push("MWF");
+    } else if m.windfury {
+        kws.push("WF");
+    }
+    if m.stealth {
+        kws.push("STL");
+    }
+    if m.cleave {
+        kws.push("CLV");
+    }
+    if m.deathrattle {
+        kws.push("DR");
+    }
+    for kw in kws.into_iter().take(3) {
+        let b = Label::new(Some(kw));
+        b.add_css_class("hs-kw-pill");
+        kw_row.append(&b);
+    }
+    card.append(&kw_row);
+
+    let stats_row = GtkBox::new(Orientation::Horizontal, 0);
+    let atk = Label::new(Some(&format!("{}", m.atk)));
+    atk.add_css_class("hs-stat-atk");
+    let spacer = GtkBox::new(Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    let hp = Label::new(Some(&format!("{}", m.health)));
+    hp.add_css_class("hs-stat-hp");
+    stats_row.append(&atk);
+    stats_row.append(&spacer);
+    stats_row.append(&hp);
+    card.append(&stats_row);
+    card
+}
+
+pub fn make_tile_minion_row(m: &MinionSnapshot, tile_path: Option<&Path>) -> Overlay {
+    let ov = Overlay::new();
+    ov.add_css_class("minion-row");
+    if m.is_golden {
+        ov.add_css_class("minion-row-golden");
+    }
+    ov.set_vexpand(false);
+    ov.set_child(Some(&make_cropped_art(
+        ArtKind::Tile,
+        &m.card_id,
+        tile_path,
+        226,
+        27,
+        5.0,
+        "",
+    )));
+
+    let fg = GtkBox::new(Orientation::Horizontal, 5);
+    fg.add_css_class("minion-scrim");
+    let tier = Label::new(Some(&format!("{}", m.tech_level)));
+    tier.add_css_class("tier-badge");
+    let name = Label::new(Some(&truncate(&m.name, 16)));
+    name.set_hexpand(true);
+    name.set_halign(Align::Start);
+    let badges = m.badges();
+    let stats = Label::new(Some(&format!("{}/{}", m.atk, m.health)));
+    stats.add_css_class("tabular-nums");
+    fg.append(&tier);
+    fg.append(&name);
+    if !badges.is_empty() {
+        let kw = Label::new(Some(&badges));
+        kw.add_css_class("kw-badge");
+        fg.append(&kw);
+    }
+    fg.append(&stats);
+    ov.add_overlay(&fg);
+    ov
+}
+
+pub fn render_hover_board_popup(
+    container: &GtkBox,
+    p: &LobbyPlayer,
+    is_pinned: bool,
+    on_close: Option<Box<dyn Fn()>>,
+    art: &mut ArtCache,
+) {
+    let hdr = GtkBox::new(Orientation::Horizontal, 8);
+    let hero_path = art.get_or_fetch_with_priority(ArtKind::Portrait, &p.card_id, ArtPriority::High);
+    hdr.append(&make_cropped_art(
+        ArtKind::Portrait,
+        &p.card_id,
+        hero_path.as_deref(),
+        38,
+        38,
+        6.0,
+        "?",
+    ));
+
+    let title_col = GtkBox::new(Orientation::Vertical, 2);
+    title_col.set_hexpand(true);
+
+    let name_row = GtkBox::new(Orientation::Horizontal, 6);
+    let name_lbl = Label::new(Some(&format!("#{}  {}", p.leaderboard_place, p.name)));
+    name_lbl.add_css_class("hud-title");
+    name_lbl.set_halign(Align::Start);
+    name_row.append(&name_lbl);
+
+    if is_pinned {
+        let pin = Label::new(Some("PINNED"));
+        pin.add_css_class("pin-badge");
+        name_row.append(&pin);
+    }
+
+    let (w, t, l) = p.head_to_head;
+    if w + t + l > 0 {
+        let h2h = Label::new(Some(&format!("vs {w}-{t}-{l}")));
+        h2h.add_css_class("h2h-badge");
+        name_row.append(&h2h);
+    }
+
+    let tribe_s = p
+        .main_tribe
+        .as_ref()
+        .map(|(n, c)| format!("  ·  {n} ×{c}"))
+        .unwrap_or_default();
+    let meta_str = match p.last_seen_turn {
+        Some(turn) => format!(
+            "Tier {}  ·  {}+{} HP{tribe_s}  ·  Seen T{turn}",
+            p.tech_level, p.health, p.armor
+        ),
+        None => format!(
+            "Tier {}  ·  {}+{} HP  ·  Not seen yet",
+            p.tech_level, p.health, p.armor
+        ),
+    };
+    let meta_lbl = Label::new(Some(&meta_str));
+    meta_lbl.add_css_class("hud-muted");
+    meta_lbl.set_halign(Align::Start);
+
+    title_col.append(&name_row);
+    title_col.append(&meta_lbl);
+    hdr.append(&title_col);
+
+    if let Some(close_cb) = on_close {
+        let close_btn = Button::with_label("×");
+        close_btn.add_css_class("hud-close-btn");
+        close_btn.set_valign(Align::Start);
+        close_btn.set_tooltip_text(Some("Dismiss pinned board"));
+        close_btn.connect_clicked(move |_| close_cb());
+        hdr.append(&close_btn);
+    }
+
+    container.append(&hdr);
+
+    if p.last_seen_board.is_empty() {
+        let empty = Label::new(Some("Fight this player to capture their warband."));
+        empty.add_css_class("hud-muted");
+        empty.set_halign(Align::Start);
+        empty.set_margin_top(4);
+        container.append(&empty);
+        return;
+    }
+
+    let cards_row = GtkBox::new(Orientation::Horizontal, 5);
+    for m in &p.last_seen_board {
+        let art_path =
+            art.get_or_fetch_with_priority(ArtKind::Portrait, &m.card_id, ArtPriority::High);
+        cards_row.append(&make_visual_card(m, art_path.as_deref()));
+    }
+    container.append(&cards_row);
+}
+
+pub fn render_match_final_board(container: &GtkBox, m: &CompletedMatch, art: &mut ArtCache) {
+    let place = if m.placement > 0 {
+        format!("#{}", m.placement)
+    } else {
+        "—".into()
+    };
+    let hdr = Label::new(Some(&format!(
+        "Final Board — {place} {} (Turn {})",
+        m.hero_name, m.turns
+    )));
+    hdr.add_css_class("hud-title");
+    hdr.set_halign(Align::Start);
+    container.append(&hdr);
+    let row = GtkBox::new(Orientation::Horizontal, 5);
+    for minion in &m.final_board {
+        let art_path =
+            art.get_or_fetch_with_priority(ArtKind::Portrait, &minion.card_id, ArtPriority::High);
+        row.append(&make_visual_card(minion, art_path.as_deref()));
+    }
+    container.append(&row);
+}
+
+pub fn clear_children(container: &GtkBox) {
+    while let Some(child) = container.first_child() {
+        container.remove(&child);
+    }
+}
+
+pub fn truncate(s: &str, max_chars: usize) -> String {
+    let count = s.chars().count();
+    if count <= max_chars {
+        s.to_string()
+    } else {
+        let mut out: String = s.chars().take(max_chars.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}

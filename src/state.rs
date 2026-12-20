@@ -5,10 +5,7 @@ use crate::simulator::{simulate_combat_capped, CombatOdds};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BgPhase {
@@ -92,22 +89,25 @@ impl MinionSnapshot {
     }
 }
 
-#[allow(dead_code)]
 #[derive(Debug, Clone, Default)]
 pub struct LobbyPlayer {
     pub hero_entity_id: i32,
     pub card_id: String,
     pub name: String,
     pub health: i32,
+    #[allow(dead_code)]
     pub max_health: i32,
     pub armor: i32,
     pub tech_level: u8,
     pub leaderboard_place: u8,
     pub is_local: bool,
     pub is_next_opponent: bool,
+    pub is_dead: bool,
     pub last_seen_turn: Option<u32>,
     pub last_seen_board: Vec<MinionSnapshot>,
     pub main_tribe: Option<(String, usize)>,
+    /// Head-to-head combat record against this hero: `(wins, ties, losses)`.
+    pub head_to_head: (u32, u32, u32),
 }
 
 impl LobbyPlayer {
@@ -115,13 +115,12 @@ impl LobbyPlayer {
         (self.health + self.armor).max(0)
     }
 
-    #[allow(dead_code)]
     pub fn is_alive(&self) -> bool {
-        self.health > 0
+        !self.is_dead && self.health > 0
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Entity {
     pub id: i32,
     pub card_id: String,
@@ -133,7 +132,7 @@ pub struct Entity {
     pub account_lo: u64,
     pub zone: String,
     pub zone_pos: i32,
-    pub card_type: i32, // 3=HERO, 4=MINION, 5=SPELL, 10=HERO_POWER, 2=PLAYER
+    pub card_type: i32, // 2=PLAYER, 3=HERO, 4=MINION, 5=SPELL, 10=HERO_POWER
     pub atk: i32,
     pub health: i32,
     pub damage: i32,
@@ -156,50 +155,6 @@ pub struct Entity {
     pub cleave: bool,
     pub deathrattle: bool,
     pub playstate: String,
-    pub in_combat_hero: bool,
-    pub bacon_hero_draftable: bool,
-}
-
-impl Default for Entity {
-    fn default() -> Self {
-        Self {
-            id: 0,
-            card_id: String::new(),
-            name: String::new(),
-            controller: 0,
-            player_id: 0,
-            team_id: 0,
-            account_hi: 0,
-            account_lo: 0,
-            zone: String::new(),
-            zone_pos: 0,
-            card_type: 0,
-            atk: 0,
-            health: 0,
-            damage: 0,
-            armor: 0,
-            tech_level: 0,
-            race: 0,
-            hero_entity: 0,
-            leaderboard_place: 0,
-            next_opponent_player_id: 0,
-            is_dummy: false,
-            is_golden: false,
-            taunt: false,
-            divine_shield: false,
-            poisonous: false,
-            venomous: false,
-            reborn: false,
-            windfury: false,
-            mega_windfury: false,
-            stealth: false,
-            cleave: false,
-            deathrattle: false,
-            playstate: String::new(),
-            in_combat_hero: false,
-            bacon_hero_draftable: false,
-        }
-    }
 }
 
 impl Entity {
@@ -243,11 +198,7 @@ impl Entity {
         } else {
             format!("Minion #{}", self.id)
         };
-        let cleave = self.cleave
-            || db
-                .get(&self.card_id)
-                .map(|c| c.cleave)
-                .unwrap_or(false);
+        let cleave = self.cleave || db.get(&self.card_id).map(|c| c.cleave).unwrap_or(false);
         let tech_level = if self.tech_level > 0 {
             self.tech_level
         } else {
@@ -376,6 +327,7 @@ pub struct GameTracker {
     pub lines_parsed: u64,
     pub active_log_session: String,
 
+    current_match_key: Option<String>,
     entities: HashMap<i32, Entity>,
     name_to_entity_id: HashMap<String, i32>,
     game_entity_id: Option<i32>,
@@ -388,6 +340,11 @@ pub struct GameTracker {
 
     last_seen_boards: HashMap<i32, (u32, Vec<MinionSnapshot>)>,
     last_seen_by_card_id: HashMap<String, (u32, Vec<MinionSnapshot>)>,
+    /// Head-to-head combat record keyed by opponent hero card_id: `(wins, ties, losses)`.
+    opponent_records: HashMap<String, (u32, u32, u32)>,
+    combat_start_local_hp: Option<i32>,
+    combat_start_opp_hp: Option<i32>,
+    combat_outcome_recorded: bool,
     available_tribes: HashSet<String>,
     damage_cap: Option<i32>,
 
@@ -416,6 +373,7 @@ impl GameTracker {
             turn: 0,
             lines_parsed: 0,
             active_log_session: String::new(),
+            current_match_key: None,
             entities: HashMap::new(),
             name_to_entity_id: HashMap::new(),
             game_entity_id: None,
@@ -426,6 +384,10 @@ impl GameTracker {
             bob_player_id: None,
             last_seen_boards: HashMap::new(),
             last_seen_by_card_id: HashMap::new(),
+            opponent_records: HashMap::new(),
+            combat_start_local_hp: None,
+            combat_start_opp_hp: None,
+            combat_outcome_recorded: false,
             available_tribes: HashSet::new(),
             damage_cap: None,
             combat_snapshotted_this_turn: false,
@@ -442,6 +404,10 @@ impl GameTracker {
         }
     }
 
+    pub fn set_current_match_key(&mut self, key: Option<String>) {
+        self.current_match_key = key;
+    }
+
     pub fn reset_game(&mut self) {
         self.entities.clear();
         self.name_to_entity_id.clear();
@@ -453,6 +419,10 @@ impl GameTracker {
         self.bob_player_id = None;
         self.last_seen_boards.clear();
         self.last_seen_by_card_id.clear();
+        self.opponent_records.clear();
+        self.combat_start_local_hp = None;
+        self.combat_start_opp_hp = None;
+        self.combat_outcome_recorded = false;
         self.available_tribes.clear();
         self.damage_cap = None;
         self.combat_snapshotted_this_turn = false;
@@ -522,14 +492,15 @@ impl GameTracker {
                 ent.account_hi = account_hi;
                 ent.account_lo = account_lo;
                 if account_hi != 0 || account_lo != 0 {
-                    // In BG, the local human player has a real GameAccountId while Bob's is [hi=0 lo=0].
                     if self.local_player_entity_id.is_none() {
                         self.local_player_entity_id = Some(entity_id);
                         self.local_player_id = Some(player_id);
                     }
                 } else {
                     ent.is_dummy = true;
-                    self.bob_player_id = Some(player_id);
+                    if self.bob_player_id.is_none() {
+                        self.bob_player_id = Some(player_id);
+                    }
                 }
             }
             PowerEvent::FullEntity { entity_id, card_id } => {
@@ -543,6 +514,7 @@ impl GameTracker {
                     ent.card_id = card_id;
                     ent.apply_card_defaults(db);
                 }
+                self.record_tribes_from_entity(entity_id, db);
             }
             PowerEvent::ShowEntity { entity, card_id } => {
                 if let Some(eid) = self.resolve_and_seed_entity(&entity, db) {
@@ -556,6 +528,7 @@ impl GameTracker {
                             ent.apply_card_defaults(db);
                         }
                     }
+                    self.record_tribes_from_entity(eid, db);
                 }
             }
             PowerEvent::ChangeEntity { entity, card_id } => {
@@ -565,9 +538,16 @@ impl GameTracker {
                         if !card_id.is_empty() {
                             ent.card_id = card_id;
                             ent.name.clear();
+                            ent.card_type = 0;
+                            ent.tech_level = 0;
+                            ent.race = 0;
+                            ent.is_golden = false;
+                            ent.cleave = false;
+                            ent.deathrattle = false;
                             ent.apply_card_defaults(db);
                         }
                     }
+                    self.record_tribes_from_entity(eid, db);
                 }
             }
             PowerEvent::HideEntity { entity, tag, value } => {
@@ -593,8 +573,31 @@ impl GameTracker {
                     self.snapshot_combat_and_simulate(db);
                 }
             }
-            PowerEvent::BlockEnd => {}
+            PowerEvent::BlockEnd => {
+                self.current_block_entity_id = None;
+            }
             PowerEvent::SceneLoaded { .. } => {}
+        }
+    }
+
+    fn record_tribes_from_entity(&mut self, eid: i32, db: &CardDb) {
+        if self.phase == BgPhase::Mulligan || self.phase == BgPhase::Menu {
+            return;
+        }
+        let Some(ent) = self.entities.get(&eid) else {
+            return;
+        };
+        if ent.card_type != 4 || ent.card_id.is_empty() {
+            return;
+        }
+        if let Some(info) = db.get(&ent.card_id) {
+            if info.is_bacon_pool_minion {
+                for s in &info.subsets {
+                    if s != "All" {
+                        self.available_tribes.insert(s.clone());
+                    }
+                }
+            }
         }
     }
 
@@ -606,10 +609,12 @@ impl GameTracker {
                 if let Some(id) = self.name_to_entity_id.get(name) {
                     return Some(*id);
                 }
-                // Local player appears under their BattleTag (contains '#') in BG logs;
-                // Bob's dummy player entity changes name each combat to the opponent's name!
+                // Local player appears under their BattleTag (`Name#1234`);
+                // Bob's dummy player entity changes name each combat to the opponent's display name.
                 let is_local_name = self.local_player_name.as_deref() == Some(name.as_str())
-                    || (self.local_player_name.is_none() && name.contains('#'));
+                    || (self.local_player_name.is_none()
+                        && name.contains('#')
+                        && self.local_player_entity_id.is_some());
                 if is_local_name {
                     if let Some(local_eid) = self.local_player_entity_id {
                         self.local_player_name = Some(name.clone());
@@ -669,28 +674,15 @@ impl GameTracker {
         let is_local_player = self.local_player_entity_id == Some(eid);
         let num = value.parse::<i32>().unwrap_or(0);
 
-        if let Some(tribe) = normalize_subset_tag(tag) {
-            if num != 0 && self.phase != BgPhase::Mulligan {
-                let is_minion = self
-                    .entities
-                    .get(&eid)
-                    .map(|e| e.card_type == 4)
-                    .unwrap_or(false);
-                if is_minion {
-                    self.available_tribes.insert(tribe.to_string());
-                }
-            }
-        }
-
         if tag.starts_with("BACON_") {
             self.is_battlegrounds = true;
             if tag == "BACON_COMBAT_DAMAGE_CAP" && num > 0 {
                 self.damage_cap = Some(num);
             }
-            if tag == "BACON_DUOS_BOT_ENABLED"
-                || tag == "BACON_DUOS_TEAM_MEMBER"
-                || (tag == "BACON_MAX_TEAM_SIZE" && num == 2)
-            {
+            if (tag == "BACON_DUOS_BOT_ENABLED" || tag == "BACON_DUOS_TEAM_MEMBER") && num != 0 {
+                self.is_duos = true;
+            }
+            if tag == "BACON_MAX_TEAM_SIZE" && num == 2 {
                 self.is_duos = true;
             }
         } else if tag == "TEAMMATE_HERO_ENTITY" && num > 0 {
@@ -698,6 +690,7 @@ impl GameTracker {
         }
 
         // Update entity fields first
+        let ent_card_type;
         {
             let ent = self.entities.entry(eid).or_default();
             ent.id = eid;
@@ -728,12 +721,9 @@ impl GameTracker {
                 "NEXT_OPPONENT_PLAYER_ID" => ent.next_opponent_player_id = num,
                 "BACON_DUMMY_PLAYER" => {
                     ent.is_dummy = num != 0;
-                    if ent.is_dummy && ent.player_id > 0 {
+                    if ent.is_dummy && ent.player_id > 0 && self.bob_player_id.is_none() {
                         self.bob_player_id = Some(ent.player_id);
                     }
-                }
-                "PREMIUM" => {
-                    // Note: card_id ending in _G marks true BG golden triples; keep that distinct.
                 }
                 "BACON_TRIPLED_BASE_MINION_ID" => {
                     if num > 0 {
@@ -752,17 +742,18 @@ impl GameTracker {
                 "STEALTH" => ent.stealth = num != 0,
                 "DEATHRATTLE" => ent.deathrattle = num != 0,
                 "PLAYSTATE" => ent.playstate = value.to_string(),
-                "BACON_COMBAT_PHASE_HERO" => {
-                    ent.in_combat_hero = num != 0;
-                }
-                "BACON_HERO_CAN_BE_DRAFTED" => {
-                    ent.bacon_hero_draftable = num != 0;
-                }
                 _ => {}
+            }
+            ent_card_type = ent.card_type;
+        }
+
+        // Capture lobby tribes strictly from live minions after Mulligan
+        if let Some(tribe) = normalize_subset_tag(tag) {
+            if num != 0 && tribe != "All" && self.phase != BgPhase::Mulligan && ent_card_type == 4 {
+                self.available_tribes.insert(tribe.to_string());
             }
         }
 
-        // Handle high-level game transitions
         if is_local_player && tag == "TURN" && num > 0 {
             self.turn = num as u32;
         }
@@ -771,33 +762,16 @@ impl GameTracker {
             match tag {
                 "BOARD_VISUAL_STATE" => {
                     if num == 2 {
-                        self.phase = BgPhase::Combat;
-                        self.phase_started_at = Some(Instant::now());
-                        self.combat_snapshotted_this_turn = false;
-                        self.combat_opponent_hero_id = None;
-                        self.status_message = format!("Turn {} — Combat", self.turn);
+                        self.enter_combat();
                     } else if num == 1 {
-                        if self.phase == BgPhase::Combat && !self.combat_snapshotted_this_turn {
-                            // Combat resolved quickly; still try to snapshot if board exists.
-                            self.snapshot_combat_and_simulate(db);
-                        }
-                        if self.phase != BgPhase::GameOver {
-                            self.phase = BgPhase::Recruit;
-                            self.phase_started_at = Some(Instant::now());
-                            self.status_message = format!("Turn {} — Recruit", self.turn);
-                        }
+                        self.exit_combat(db);
                     }
                 }
                 "BACON_IN_COMBAT_PHASE" => {
                     if num == 1 {
-                        if self.phase != BgPhase::Combat {
-                            self.phase_started_at = Some(Instant::now());
-                        }
-                        self.phase = BgPhase::Combat;
-                        self.combat_snapshotted_this_turn = false;
-                    } else if num == 0 && self.phase == BgPhase::Combat {
-                        self.phase = BgPhase::Recruit;
-                        self.phase_started_at = Some(Instant::now());
+                        self.enter_combat();
+                    } else if num == 0 {
+                        self.exit_combat(db);
                     }
                 }
                 "STEP" => match value {
@@ -813,17 +787,13 @@ impl GameTracker {
                     }
                     "FINAL_GAMEOVER" => {
                         self.phase = BgPhase::GameOver;
-                        if !self.match_recorded {
-                            self.record_completed_match(db, history.as_deref_mut());
-                        }
+                        self.record_or_update_match(db, history.as_deref_mut());
                     }
                     _ => {}
                 },
                 "STATE" if value == "COMPLETE" => {
                     self.phase = BgPhase::GameOver;
-                    if !self.match_recorded {
-                        self.record_completed_match(db, history.as_deref_mut());
-                    }
+                    self.record_or_update_match(db, history.as_deref_mut());
                 }
                 _ => {}
             }
@@ -837,21 +807,93 @@ impl GameTracker {
                 .unwrap_or(false);
             if is_opp {
                 self.combat_opponent_hero_id = Some(eid);
+                if self.combat_start_opp_hp.is_none() {
+                    self.combat_start_opp_hp = self
+                        .entities
+                        .get(&eid)
+                        .map(|e| (e.health - e.damage + e.armor).max(0));
+                }
             }
         }
 
-        if is_local_player && tag == "PLAYSTATE" && (value == "WON" || value == "LOST" || value == "TIED") {
+        if is_local_player
+            && tag == "PLAYSTATE"
+            && (value == "WON" || value == "LOST" || value == "TIED")
+        {
             self.phase = BgPhase::GameOver;
-            if !self.match_recorded {
-                self.record_completed_match(db, history.as_deref_mut());
-            }
+            self.record_or_update_match(db, history.as_deref_mut());
         }
 
-        // Wait for both boards to appear during combat if an ATTACK block hasn't fired yet
-        if self.phase == BgPhase::Combat && !self.combat_snapshotted_this_turn && tag == "ZONE" && value == "PLAY" {
-            // Delay actual snapshot until first ATTACK block (gives start-of-combat buffs time)
-            // OR UI snapshot reads live board continuously.
+        // If placement updates slightly after PLAYSTATE, update the recorded match in place.
+        if self.match_recorded && tag == "PLAYER_LEADERBOARD_PLACE" && num > 0 {
+            let is_local_hero = self.local_hero_entity().map(|h| h.id) == Some(eid);
+            if is_local_hero || is_local_player {
+                self.record_or_update_match(db, history.as_deref_mut());
+            }
         }
+    }
+
+    fn enter_combat(&mut self) {
+        if self.phase == BgPhase::Combat {
+            return;
+        }
+        self.phase = BgPhase::Combat;
+        self.phase_started_at = Some(Instant::now());
+        self.combat_snapshotted_this_turn = false;
+        self.combat_opponent_hero_id = None;
+        self.combat_start_local_hp = Some(self.local_hero_total_hp());
+        self.combat_start_opp_hp = None;
+        self.combat_outcome_recorded = false;
+        self.status_message = format!("Turn {} — Combat", self.turn);
+    }
+
+    fn exit_combat(&mut self, db: &CardDb) {
+        if self.phase == BgPhase::Combat {
+            if !self.combat_snapshotted_this_turn {
+                self.snapshot_combat_and_simulate(db);
+            }
+            self.record_combat_outcome();
+        }
+        if self.phase != BgPhase::GameOver && self.phase != BgPhase::Recruit {
+            self.phase = BgPhase::Recruit;
+            self.phase_started_at = Some(Instant::now());
+            self.status_message = format!("Turn {} — Recruit", self.turn);
+        }
+    }
+
+    fn record_combat_outcome(&mut self) {
+        if self.combat_outcome_recorded {
+            return;
+        }
+        let Some(opp_id) = self.combat_opponent_hero_id else {
+            return;
+        };
+        let Some(opp_card_id) = self.entities.get(&opp_id).map(|e| e.card_id.clone()) else {
+            return;
+        };
+        if opp_card_id.is_empty() {
+            return;
+        }
+        let local_before = self.combat_start_local_hp.unwrap_or(0);
+        let opp_before = self.combat_start_opp_hp.unwrap_or(0);
+        let local_after = self.local_hero_total_hp();
+        let opp_after = self
+            .entities
+            .get(&opp_id)
+            .map(|e| (e.health - e.damage + e.armor).max(0))
+            .unwrap_or(opp_before);
+
+        let local_lost = local_after < local_before;
+        let opp_lost = opp_after < opp_before;
+        let rec = self.opponent_records.entry(opp_card_id).or_insert((0, 0, 0));
+        if opp_lost && !local_lost {
+            rec.0 += 1;
+        } else if local_lost && !opp_lost {
+            rec.2 += 1;
+        } else {
+            rec.1 += 1;
+        }
+        self.combat_outcome_recorded = true;
     }
 
     fn collect_board(&self, controller: i32, db: &CardDb) -> Vec<MinionSnapshot> {
@@ -866,7 +908,7 @@ impl GameTracker {
             })
             .map(|e| e.to_minion_snapshot(db))
             .collect();
-        minions.sort_by_key(|m| m.zone_pos);
+        minions.sort_by_key(|m| (m.zone_pos, m.entity_id));
         minions
     }
 
@@ -890,7 +932,6 @@ impl GameTracker {
         self.current_opponent_board = opponent.clone();
         self.last_opponent_seen_turn = Some(self.turn);
 
-        // Save opponent board under their hero entity & card_id
         if let Some(opp_hero_id) = self.combat_opponent_hero_id {
             let opp_card_id = self
                 .entities
@@ -905,7 +946,6 @@ impl GameTracker {
             }
         }
 
-        // Compute tavern tiers for damage simulation
         let local_tier = self
             .local_player_entity_id
             .and_then(|id| self.entities.get(&id))
@@ -914,7 +954,19 @@ impl GameTracker {
         let opp_tier = self
             .combat_opponent_hero_id
             .and_then(|id| self.entities.get(&id))
-            .map(|e| e.tech_level.max(1))
+            .and_then(|e| {
+                if e.tech_level > 0 {
+                    Some(e.tech_level)
+                } else {
+                    None
+                }
+            })
+            .or_else(|| {
+                self.entities
+                    .values()
+                    .find(|e| e.card_type == 2 && Some(e.player_id) == self.bob_player_id && e.tech_level > 0)
+                    .map(|e| e.tech_level)
+            })
             .unwrap_or(local_tier);
 
         let local_hp = self.local_hero_total_hp();
@@ -944,7 +996,6 @@ impl GameTracker {
         );
         self.last_combat_odds = Some(odds);
 
-        // Queue exact Bob's Buddy DLL simulation job for background native dotnet bridge
         self.sim_seq += 1;
         let mut races: Vec<String> = self.available_tribes.iter().cloned().collect();
         races.sort();
@@ -986,7 +1037,6 @@ impl GameTracker {
                 }
             }
         }
-        // Fallback: latest active shop hero controlled by local player (handles hero transforms)
         let local_pid = self.local_player_id?;
         self.entities
             .values()
@@ -1000,7 +1050,7 @@ impl GameTracker {
             .unwrap_or(40)
     }
 
-    fn record_completed_match(
+    fn record_or_update_match(
         &mut self,
         db: &CardDb,
         history: Option<&mut MatchHistory>,
@@ -1025,16 +1075,25 @@ impl GameTracker {
         let placement = hero
             .map(|h| h.leaderboard_place)
             .filter(|&p| p > 0)
+            .or_else(|| {
+                self.local_player_entity_id
+                    .and_then(|id| self.entities.get(&id))
+                    .map(|p| p.leaderboard_place)
+                    .filter(|&p| p > 0)
+            })
             .unwrap_or(0);
-        let final_board = if !self.current_friendly_board.is_empty() {
-            self.current_friendly_board.clone()
-        } else if let Some(pid) = self.local_player_id {
-            self.collect_board(pid, db)
+        let live_board = self
+            .local_player_id
+            .map(|pid| self.collect_board(pid, db))
+            .unwrap_or_default();
+        let final_board = if !live_board.is_empty() {
+            live_board
         } else {
-            Vec::new()
+            self.current_friendly_board.clone()
         };
 
-        hist.record(CompletedMatch {
+        let changed = hist.record_or_update(CompletedMatch {
+            match_key: self.current_match_key.clone(),
             timestamp_utc: Utc::now().to_rfc3339(),
             hero_name,
             hero_card_id,
@@ -1043,13 +1102,32 @@ impl GameTracker {
             is_duos: self.is_duos,
             final_board,
         });
-        let _ = hist.save();
+        if changed {
+            if let Err(e) = hist.save() {
+                eprintln!("Warning: failed to save history: {e}");
+            }
+        }
         self.match_recorded = true;
         self.status_message = if placement > 0 {
             format!("Match finished — #{placement}")
         } else {
             "Match finished".into()
         };
+    }
+
+    fn resolve_next_opponent_hero_id(&self) -> Option<i32> {
+        if let Some(id) = self.combat_opponent_hero_id {
+            return Some(id);
+        }
+        let next_pid = self
+            .local_player_entity_id
+            .and_then(|id| self.entities.get(&id))
+            .map(|e| e.next_opponent_player_id)
+            .filter(|&p| p > 0)?;
+        self.entities
+            .values()
+            .find(|e| e.card_type == 2 && e.player_id == next_pid && e.hero_entity > 0)
+            .map(|e| e.hero_entity)
     }
 
     pub fn snapshot(&self, db: &CardDb) -> UiSnapshot {
@@ -1075,13 +1153,12 @@ impl GameTracker {
 
         let local_hero_id = local_hero.map(|h| h.id).unwrap_or(-1);
         let local_pid_opt = self.local_player_id;
+        let next_opp_id = self.resolve_next_opponent_hero_id();
+
         let mut lobby: Vec<LobbyPlayer> = self
             .entities
             .values()
-            .filter(|e| {
-                e.is_shop_hero()
-                    && (e.leaderboard_place > 0 || e.id == local_hero_id)
-            })
+            .filter(|e| e.is_shop_hero() && (e.leaderboard_place > 0 || e.id == local_hero_id))
             .map(|e| {
                 let name = if !e.name.is_empty() {
                     e.name.clone()
@@ -1106,25 +1183,32 @@ impl GameTracker {
                     seen.map(|(t, _)| *t)
                 };
                 let main_tribe = dominant_tribe(&board, db);
+                let health = (e.health - e.damage).max(0);
+                let head_to_head = self
+                    .opponent_records
+                    .get(&e.card_id)
+                    .copied()
+                    .unwrap_or((0, 0, 0));
                 LobbyPlayer {
                     hero_entity_id: e.id,
                     card_id: e.card_id.clone(),
                     name,
-                    health: (e.health - e.damage).max(0),
+                    health,
                     max_health: e.health.max(0),
                     armor: e.armor.max(0),
                     tech_level: e.tech_level.max(1),
                     leaderboard_place: e.leaderboard_place,
                     is_local,
-                    is_next_opponent: Some(e.id) == self.combat_opponent_hero_id,
+                    is_next_opponent: Some(e.id) == next_opp_id,
+                    is_dead: health == 0 && e.health > 0,
                     last_seen_turn: seen_turn,
                     last_seen_board: board,
                     main_tribe,
+                    head_to_head,
                 }
             })
             .collect();
 
-        // Deduplicate by card_id preferring the one with higher tech_level/non-zero place/local
         lobby.sort_by_key(|p| {
             (
                 if p.leaderboard_place == 0 {
@@ -1137,8 +1221,14 @@ impl GameTracker {
         });
         let mut dedup: Vec<LobbyPlayer> = Vec::new();
         for p in lobby {
-            if let Some(existing) = dedup.iter_mut().find(|x| x.name == p.name && p.name != "—") {
-                if p.is_local || (p.last_seen_turn.is_some() && existing.last_seen_turn.is_none()) {
+            if let Some(existing) = dedup
+                .iter_mut()
+                .find(|x| (!p.card_id.is_empty() && x.card_id == p.card_id) || (x.name == p.name && p.name != "—"))
+            {
+                if p.is_local
+                    || (p.last_seen_turn.is_some() && existing.last_seen_turn.is_none())
+                    || (p.hero_entity_id > existing.hero_entity_id && p.leaderboard_place > 0)
+                {
                     *existing = p;
                 }
             } else {
@@ -1147,8 +1237,7 @@ impl GameTracker {
         }
         dedup.truncate(8);
 
-        let next_opponent_name = self
-            .combat_opponent_hero_id
+        let next_opponent_name = next_opp_id
             .and_then(|id| self.entities.get(&id))
             .map(|e| {
                 if !e.name.is_empty() {
@@ -1159,7 +1248,6 @@ impl GameTracker {
             })
             .unwrap_or_default();
 
-        // If currently in Recruit, show live friendly board
         let friendly_live = if self.phase == BgPhase::Recruit {
             if let Some(pid) = self.local_player_id {
                 self.collect_board(pid, db)
@@ -1172,10 +1260,11 @@ impl GameTracker {
 
         let mut available_tribes: Vec<String> = self.available_tribes.iter().cloned().collect();
         available_tribes.sort();
-        let banned_tribes: Vec<String> = if available_tribes.len() >= 3 {
+        // Only compute banned tribes once enough active tribes have been observed (avoids false bans on T1).
+        let banned_tribes: Vec<String> = if available_tribes.len() >= 5 {
             ALL_BG_TRIBES
                 .iter()
-                .filter(|t| !self.available_tribes.contains(**t))
+                .filter(|t| !self.available_tribes.contains(**t) && **t != "Aberration")
                 .map(|s| (*s).to_string())
                 .collect()
         } else {
@@ -1212,194 +1301,6 @@ impl GameTracker {
     }
 }
 
-/// Tails the newest Hearthstone session log directory and feeds new lines to `GameTracker`.
-pub struct LogTailer {
-    logs_root: PathBuf,
-    current_session_dir: Option<PathBuf>,
-    power_offset: u64,
-    loading_offset: u64,
-}
-
-impl LogTailer {
-    pub fn new(logs_root: PathBuf) -> Self {
-        Self {
-            logs_root,
-            current_session_dir: None,
-            power_offset: 0,
-            loading_offset: 0,
-        }
-    }
-
-    pub fn poll(
-        &mut self,
-        tracker: &mut GameTracker,
-        db: &CardDb,
-        history: &mut MatchHistory,
-    ) -> bool {
-        let Some(latest) = find_latest_session_dir(&self.logs_root) else {
-            return false;
-        };
-
-        let mut changed = false;
-        if self.current_session_dir.as_ref() != Some(&latest) {
-            self.current_session_dir = Some(latest.clone());
-            self.power_offset = 0;
-            self.loading_offset = 0;
-            tracker.active_log_session = latest
-                .file_name()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            // On startup attaching to an old session, seek close to end? Actually replay if small
-            // (< 15 MB) so you immediately see current match state if launched mid-game.
-            let power_path = latest.join("Power.log");
-            if power_path.exists() {
-                // Seek to the LAST `CREATE_GAME` marker so mid-game launches/restarts
-                // ALWAYS restore full match state, players, boards, and combat odds
-                // instantly — even on huge 50-500 MB Power.log files!
-                if let Some(start_off) = find_last_create_game_offset(&power_path) {
-                    self.power_offset = start_off;
-                    tracker.status_message = format!(
-                        "Attached to {} (resuming current match)",
-                        tracker.active_log_session
-                    );
-                } else {
-                    self.power_offset = 0;
-                }
-            }
-            changed = true;
-        }
-
-        let loading_path = latest.join("LoadingScreen.log");
-        if loading_path.exists() {
-            if let Ok(lines) = read_new_lines(&loading_path, &mut self.loading_offset) {
-                for line in lines {
-                    tracker.feed_loading_line(&line);
-                    changed = true;
-                }
-            }
-        }
-
-        let power_path = latest.join("Power.log");
-        if power_path.exists() {
-            if let Ok(lines) = read_new_lines(&power_path, &mut self.power_offset) {
-                for line in lines {
-                    tracker.feed_power_line(&line, db, Some(history));
-                    changed = true;
-                }
-            }
-        }
-
-        changed
-    }
-}
-
-/// Scans `Power.log` backwards in 512 KB chunks to find the byte offset of the
-/// beginning of the line containing the LAST `GameState.DebugPrintPower() - CREATE_GAME`.
-/// This allows attaching mid-match even on massive 50–500 MB log files in milliseconds.
-fn find_last_create_game_offset(path: &Path) -> Option<u64> {
-    use std::io::Read;
-    const NEEDLE: &[u8] = b"GameState.DebugPrintPower() - CREATE_GAME";
-    const CHUNK: usize = 512 * 1024;
-
-    let mut file = File::open(path).ok()?;
-    let len = file.metadata().ok()?.len();
-    if len == 0 {
-        return None;
-    }
-
-    let mut end = len;
-    let mut overlap = Vec::new();
-    while end > 0 {
-        let start = end.saturating_sub(CHUNK as u64);
-        let to_read = (end - start) as usize;
-        let mut buf = vec![0u8; to_read];
-        file.seek(SeekFrom::Start(start)).ok()?;
-        file.read_exact(&mut buf).ok()?;
-
-        let mut search_buf = buf;
-        if !overlap.is_empty() {
-            search_buf.extend_from_slice(&overlap);
-        }
-
-        if let Some(pos) = find_last_subslice(&search_buf, NEEDLE) {
-            // Walk back to start of this line
-            let line_start = search_buf[..pos]
-                .iter()
-                .rposition(|&b| b == b'\n')
-                .map(|p| p + 1)
-                .unwrap_or(0);
-            return Some(start + line_start as u64);
-        }
-
-        // Keep tail bytes in case NEEDLE straddles a chunk boundary
-        let keep = search_buf.len().min(NEEDLE.len() + 128);
-        overlap = search_buf[..keep].to_vec();
-        end = start;
-    }
-    None
-}
-
-fn find_last_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .rposition(|w| w == needle)
-}
-
-fn find_latest_session_dir(root: &Path) -> Option<PathBuf> {
-    let mut best: Option<(SystemTime, PathBuf)> = None;
-    for entry in fs::read_dir(root).ok()?.flatten() {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        let name = entry.file_name();
-        if !name.to_string_lossy().starts_with("Hearthstone_") {
-            continue;
-        }
-        let mtime = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .unwrap_or(SystemTime::UNIX_EPOCH);
-        if best.as_ref().map(|(t, _)| mtime > *t).unwrap_or(true) {
-            best = Some((mtime, path));
-        }
-    }
-    best.map(|(_, p)| p)
-}
-
-fn read_new_lines(path: &Path, offset: &mut u64) -> std::io::Result<Vec<String>> {
-    let mut file = File::open(path)?;
-    let len = file.metadata()?.len();
-    if len < *offset {
-        // Log file rotated/truncated
-        *offset = 0;
-    }
-    if len == *offset {
-        return Ok(Vec::new());
-    }
-    file.seek(SeekFrom::Start(*offset))?;
-    let mut reader = BufReader::new(file);
-    let mut lines = Vec::new();
-    let mut buf = String::new();
-    loop {
-        buf.clear();
-        let n = reader.read_line(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        // Only consume complete lines to avoid half-written log lines
-        if !buf.ends_with('\n') {
-            break;
-        }
-        *offset += n as u64;
-        lines.push(buf.trim_end_matches(&['\r', '\n'][..]).to_string());
-    }
-    Ok(lines)
-}
-
 /// Determines the dominant minion tribe on a board along with its count (e.g. `("Mech", 4)`).
 fn dominant_tribe(board: &[MinionSnapshot], db: &CardDb) -> Option<(String, usize)> {
     let mut counts: HashMap<String, usize> = HashMap::new();
@@ -1424,26 +1325,54 @@ fn dominant_tribe(board: &[MinionSnapshot], db: &CardDb) -> Option<(String, usiz
         .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
 }
 
-/// Replays an entire `Power.log` file offline (used by `--replay` CLI flag and verification).
-pub fn replay_power_log(
-    path: &Path,
-    db: &CardDb,
-    sim_iterations: usize,
-) -> Result<(GameTracker, MatchHistory), String> {
-    let file = File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
-    let reader = BufReader::with_capacity(256 * 1024, file);
-    let mut tracker = GameTracker::new(sim_iterations);
-    tracker.active_log_session = path
-        .parent()
-        .and_then(|p| p.file_name())
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let mut history = MatchHistory::in_memory();
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    for line in reader.lines() {
-        let line = line.map_err(|e| format!("read line: {e}"))?;
-        tracker.feed_power_line(&line, db, Some(&mut history));
+    #[test]
+    fn duos_zero_flag_does_not_mark_solo_as_duos() {
+        let db = CardDb::default();
+        let mut t = GameTracker::new(100);
+        t.feed_power_line(
+            "D 12:00:00 GameState.DebugPrintPower() - CREATE_GAME",
+            &db,
+            None,
+        );
+        t.feed_power_line(
+            "D 12:00:00 GameState.DebugPrintPower() - GameEntity EntityID=1",
+            &db,
+            None,
+        );
+        t.feed_power_line(
+            "D 12:00:00 GameState.DebugPrintPower() - tag=BACON_DUOS_BOT_ENABLED value=0",
+            &db,
+            None,
+        );
+        assert!(t.is_battlegrounds);
+        assert!(!t.is_duos);
+        t.feed_power_line(
+            "D 12:00:00 GameState.DebugPrintPower() - tag=BACON_DUOS_BOT_ENABLED value=1",
+            &db,
+            None,
+        );
+        assert!(t.is_duos);
     }
 
-    Ok((tracker, history))
+    #[test]
+    fn block_end_clears_current_block_entity() {
+        let db = CardDb::default();
+        let mut t = GameTracker::new(100);
+        t.feed_power_line(
+            "D 12:00:00 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=42 CardID=BG36_098",
+            &db,
+            None,
+        );
+        assert_eq!(t.current_block_entity_id, Some(42));
+        t.feed_power_line(
+            "D 12:00:00 GameState.DebugPrintPower() - BLOCK_END",
+            &db,
+            None,
+        );
+        assert_eq!(t.current_block_entity_id, None);
+    }
 }
