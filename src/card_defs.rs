@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const HSJSON_LATEST_URL: &str = "https://api.hearthstonejson.com/v1/latest/enUS/cards.json";
-const CACHE_SCHEMA_VERSION: u32 = 3;
+const CACHE_SCHEMA_VERSION: u32 = 4;
 
 pub const ALL_BG_TRIBES: &[&str] = &[
     "Beast",
@@ -25,6 +25,22 @@ pub const ALL_BG_TRIBES: &[&str] = &[
     "Aberration",
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuffKind {
+    SpellPower,
+    ExtraGold,
+    BloodGem,
+}
+
+impl BuffKind {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::SpellPower => "TAVERN SPELL BUFF",
+            Self::ExtraGold => "EXTRA GOLD",
+            Self::BloodGem => "BLOOD GEM BUFF",
+        }
+    }
+}
 pub const ALL_EFFECT_FILTERS: &[&str] = &[
     "All Effects",
     "Battlecry",
@@ -81,7 +97,15 @@ pub fn clean_card_text(raw: &str) -> String {
         let ch = chars[i];
         if ch == '<' {
             if let Some(close_rel) = chars[i + 1..].iter().position(|&c| c == '>') {
-                i += close_rel + 2;
+                let next_idx = i + close_rel + 2;
+                let next_is_word = chars.get(next_idx).is_some_and(|c| c.is_alphanumeric());
+                if next_is_word && !no_tags.ends_with(' ') && !no_tags.is_empty() {
+                    let prev = no_tags.chars().last().unwrap_or(' ');
+                    if prev.is_alphanumeric() || prev == ':' {
+                        no_tags.push(' ');
+                    }
+                }
+                i = next_idx;
                 continue;
             }
         }
@@ -360,6 +384,63 @@ impl CardDb {
         out
     }
 
+    /// Returns non-golden BG pool minions in the active lobby tribes that grant a given scaling buff.
+    pub fn buff_source_minions(
+        &self,
+        kind: BuffKind,
+        include_t7: bool,
+        active_tribes: &HashSet<String>,
+        is_duos: bool,
+    ) -> Vec<&CardInfo> {
+        let mut out: Vec<&CardInfo> = self
+            .by_id
+            .values()
+            .filter(|c| {
+                if !c.is_bacon_pool_minion || c.is_golden {
+                    return false;
+                }
+                if !include_t7 && c.tech_level >= 7 {
+                    return false;
+                }
+                if !is_duos && c.id.starts_with("BGDUO") {
+                    return false;
+                }
+                if !active_tribes.is_empty() && !c.subsets.is_empty() {
+                    let matches_tribe = c
+                        .subsets
+                        .iter()
+                        .any(|s| s == "All" || active_tribes.contains(s));
+                    if !matches_tribe {
+                        return false;
+                    }
+                }
+                let lower = c.clean_text.to_ascii_lowercase();
+                match kind {
+                    BuffKind::SpellPower => {
+                        lower.contains("tavern spell")
+                            && (lower.contains("extra") || lower.contains("give an extra"))
+                            && !lower.contains("elementals in the tavern")
+                    }
+                    BuffKind::ExtraGold => {
+                        lower.contains("maximum gold")
+                            || lower.contains("extra gold")
+                            || lower.contains("sells for 5 gold")
+                            || (lower.contains("gain")
+                                && lower.contains("gold")
+                                && !lower.contains("golden")
+                                && !lower.contains("spend"))
+                    }
+                    BuffKind::BloodGem => {
+                        lower.contains("blood gem")
+                            && (lower.contains("extra") || lower.contains("additional"))
+                    }
+                }
+            })
+            .collect();
+        out.sort_by(|a, b| a.tech_level.cmp(&b.tech_level).then_with(|| a.name.cmp(&b.name)));
+        out
+    }
+
     fn from_cache(cache: CardCacheFile) -> Self {
         let mut by_id = HashMap::with_capacity(cache.cards.len());
         for mut card in cache.cards {
@@ -542,6 +623,13 @@ fn parse_card_defs_xml(path: &Path, source_mtime_unix: u64) -> Result<CardCacheF
                     if cur_tag_name.as_deref() == Some("CARDNAME")
                         || cur_tag_name.as_deref() == Some("CARDTEXT")
                     {
+                        if let Some(info) = current.as_mut() {
+                            match cur_tag_name.as_deref() {
+                                Some("CARDNAME") => info.name.clear(),
+                                Some("CARDTEXT") => info.text.clear(),
+                                _ => {}
+                            }
+                        }
                         in_en_us = true;
                     }
                 }
@@ -570,9 +658,34 @@ fn parse_card_defs_xml(path: &Path, source_mtime_unix: u64) -> Result<CardCacheF
                     if let Some(info) = current.as_mut() {
                         let text = t.xml10_content().into_owned();
                         match cur_tag_name.as_deref() {
-                            Some("CARDNAME") => info.name = text,
-                            Some("CARDTEXT") => info.text = text,
+                            Some("CARDNAME") => info.name.push_str(&text),
+                            Some("CARDTEXT") => info.text.push_str(&text),
                             _ => {}
+                        }
+                    }
+                }
+            }
+            Ok(Event::GeneralRef(r)) => {
+                if in_en_us {
+                    if let Some(info) = current.as_mut() {
+                        let resolved: Option<String> = if let Ok(Some(ch)) = r.resolve_char_ref() {
+                            Some(ch.to_string())
+                        } else {
+                            match r.as_ref() {
+                                "lt" => Some("<".into()),
+                                "gt" => Some(">".into()),
+                                "amp" => Some("&".into()),
+                                "quot" => Some("\"".into()),
+                                "apos" => Some("'".into()),
+                                _ => None,
+                            }
+                        };
+                        if let Some(s) = resolved {
+                            match cur_tag_name.as_deref() {
+                                Some("CARDNAME") => info.name.push_str(&s),
+                                Some("CARDTEXT") => info.text.push_str(&s),
+                                _ => {}
+                            }
                         }
                     }
                 }

@@ -643,6 +643,59 @@ window.overlay-win {{
     padding: 5px 10px;
     font-variant-numeric: tabular-nums;
 }}
+
+/* --- Buff & Extra Gold Tracker Pills --- */
+.buff-bar {{
+    background-color: {panel_bg};
+    border: 1px solid {border};
+    border-radius: 999px;
+    padding: 3px 6px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+}}
+.buff-pill {{
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid {border};
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 10.5px;
+    font-weight: 800;
+    color: {text};
+    font-variant-numeric: tabular-nums;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}}
+.buff-pill:hover {{
+    border-color: {accent};
+    background-color: {accent_hover};
+}}
+.buff-pill-active {{
+    border-color: {accent};
+    background-color: {accent_soft};
+    color: {accent_text};
+}}
+.buff-pill-gold {{
+    border-color: rgba(251, 191, 36, 0.72);
+    background-color: rgba(251, 191, 36, 0.20);
+    color: #fde68a;
+}}
+.buff-pill-spell {{
+    border-color: rgba(167, 139, 250, 0.65);
+    background-color: rgba(139, 92, 246, 0.20);
+    color: #ddd6fe;
+}}
+.buff-pill-gem {{
+    border-color: rgba(251, 146, 60, 0.65);
+    background-color: rgba(234, 88, 12, 0.20);
+    color: #fed7aa;
+}}
+.buff-popup {{
+    background-color: {popup_bg};
+    border: 1px solid {accent};
+    border-radius: 13px;
+    padding: 10px 12px;
+    color: {text};
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
+    font-family: "Inter", "JetBrains Mono", sans-serif;
+}}
 "#,
         panel_bg = panel_bg,
         popup_bg = popup_bg,

@@ -1,11 +1,14 @@
 use crate::art_cache::{ArtCache, ArtKind, ArtPriority};
-use crate::card_defs::{race_short, CardInfo};
+use crate::card_defs::{race_short, BuffKind, CardInfo};
 use crate::hero_stats::HeroStat;
 use crate::history::CompletedMatch;
-use crate::state::{HeroChoice, LobbyPlayer, MinionSnapshot};
+use crate::state::{BgBuffStats, HeroChoice, LobbyPlayer, MinionSnapshot};
 use gtk4::gdk_pixbuf::{InterpType, Pixbuf};
 use gtk4::prelude::*;
-use gtk4::{Align, Box as GtkBox, Button, DrawingArea, GestureClick, Label, Orientation, Overlay};
+use gtk4::{
+    Align, Box as GtkBox, Button, DrawingArea, FlowBox, GestureClick, Label, Orientation, Overlay,
+    SelectionMode,
+};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -685,6 +688,97 @@ fn format_compact_count(n: u64) -> String {
     } else {
         n.to_string()
     }
+}
+
+/// Visual card popup listing the BG minions in this lobby that grant Spell Power / Extra Gold / Blood Gems.
+pub fn render_buff_sources_popup(
+    container: &GtkBox,
+    kind: BuffKind,
+    buffs: &BgBuffStats,
+    minions: &[CardInfo],
+    is_pinned: bool,
+    on_close: Option<Box<dyn Fn()>>,
+    art: &mut ArtCache,
+) {
+    let hdr = GtkBox::new(Orientation::Horizontal, 8);
+    let title_col = GtkBox::new(Orientation::Vertical, 2);
+    title_col.set_hexpand(true);
+
+    let value_str = match kind {
+        BuffKind::SpellPower => format!("+{}/+{}", buffs.spell_buff_atk, buffs.spell_buff_hp),
+        BuffKind::ExtraGold => format!("+{} next turn", buffs.extra_gold_next_turn),
+        BuffKind::BloodGem => format!("+{}/+{}", 1 + buffs.blood_gem_atk, 1 + buffs.blood_gem_hp),
+    };
+
+    let title_row = GtkBox::new(Orientation::Horizontal, 6);
+    let title = Label::new(Some(&format!("{}  ({value_str})", kind.title())));
+    title.add_css_class("hud-title");
+    title_row.append(&title);
+    if is_pinned {
+        let pin = Label::new(Some("PINNED"));
+        pin.add_css_class("pin-badge");
+        title_row.append(&pin);
+    }
+
+    let meta_str = match kind {
+        BuffKind::SpellPower => format!(
+            "{} minion{} in lobby  ·  {} spells cast this game",
+            minions.len(),
+            if minions.len() == 1 { "" } else { "s" },
+            buffs.spells_played
+        ),
+        BuffKind::ExtraGold => format!(
+            "{} minion{} in lobby granting gold / max gold",
+            minions.len(),
+            if minions.len() == 1 { "" } else { "s" }
+        ),
+        BuffKind::BloodGem => format!(
+            "{} Blood Gem scaling minion{} in lobby",
+            minions.len(),
+            if minions.len() == 1 { "" } else { "s" }
+        ),
+    };
+    let meta = Label::new(Some(&meta_str));
+    meta.add_css_class("hud-muted");
+    meta.set_halign(Align::Start);
+
+    title_col.append(&title_row);
+    title_col.append(&meta);
+    hdr.append(&title_col);
+
+    if let Some(close_cb) = on_close {
+        let close_btn = Button::with_label("×");
+        close_btn.add_css_class("hud-close-btn");
+        close_btn.set_focus_on_click(false);
+        close_btn.set_can_focus(false);
+        close_btn.set_valign(Align::Start);
+        close_btn.connect_clicked(move |_| close_cb());
+        hdr.append(&close_btn);
+    }
+    container.append(&hdr);
+
+    if minions.is_empty() {
+        let empty = Label::new(Some("No matching minions found for active lobby tribes."));
+        empty.add_css_class("hud-muted");
+        empty.set_halign(Align::Start);
+        empty.set_margin_top(4);
+        container.append(&empty);
+        return;
+    }
+
+    let grid = FlowBox::new();
+    grid.set_max_children_per_line(4);
+    grid.set_min_children_per_line(minions.len().min(4) as u32);
+    grid.set_column_spacing(6);
+    grid.set_row_spacing(6);
+    grid.set_selection_mode(SelectionMode::None);
+    grid.set_homogeneous(true);
+    for c in minions.iter().take(12) {
+        let art_p = art.get_or_fetch_with_priority(ArtKind::Portrait, &c.id, ArtPriority::High);
+        let card = make_pool_card(c, art_p.as_deref(), false, 118, 158, |_| false);
+        grid.insert(&card, -1);
+    }
+    container.append(&grid);
 }
 
 pub fn truncate(s: &str, max_chars: usize) -> String {

@@ -48,6 +48,12 @@ pub struct OverlayHud {
     pub hero_select_box: GtkBox,
     pub hero_select_hdr_lbl: Label,
     pub hero_select_cards_row: GtkBox,
+    pub buff_bar: GtkBox,
+    pub spell_pill: Label,
+    pub gold_pill: Label,
+    pub gem_pill: Label,
+    pub refresh_pill: Label,
+    pub buff_popup: GtkBox,
     last_input_region: RefCell<Option<(usize, bool, Vec<(i32, i32, i32, i32)>)>>,
 }
 
@@ -415,6 +421,48 @@ impl OverlayHud {
         hero_select_box.append(&hero_select_cards_row);
         hud_overlay.add_overlay(&hero_select_box);
 
+        // --- ZONE 6: TOP-LEFT — Spell Power, Extra Gold, Blood Gem & Free Refresh Tracker ---
+        let buff_bar = GtkBox::new(Orientation::Horizontal, 5);
+        buff_bar.add_css_class("buff-bar");
+        buff_bar.set_halign(Align::Start);
+        buff_bar.set_valign(Align::Start);
+        buff_bar.set_margin_top(10);
+        buff_bar.set_margin_start(12);
+        buff_bar.set_visible(false);
+
+        let spell_pill = Label::new(Some("✦ +0/+0"));
+        spell_pill.add_css_class("buff-pill");
+        spell_pill.set_tooltip_text(Some("Tavern Spell buff (hover/click to see minions)"));
+
+        let gold_pill = Label::new(Some("● +0g"));
+        gold_pill.add_css_class("buff-pill");
+        gold_pill.set_tooltip_text(Some("Extra Gold next turn (hover/click to see minions)"));
+
+        let gem_pill = Label::new(Some("◆ +1/+1"));
+        gem_pill.add_css_class("buff-pill");
+        gem_pill.set_tooltip_text(Some("Blood Gem value (hover/click to see minions)"));
+        gem_pill.set_visible(false);
+
+        let refresh_pill = Label::new(Some("↻ 0"));
+        refresh_pill.add_css_class("buff-pill");
+        refresh_pill.set_tooltip_text(Some("Free Refreshes available"));
+        refresh_pill.set_visible(false);
+
+        buff_bar.append(&spell_pill);
+        buff_bar.append(&gold_pill);
+        buff_bar.append(&gem_pill);
+        buff_bar.append(&refresh_pill);
+        hud_overlay.add_overlay(&buff_bar);
+
+        let buff_popup = GtkBox::new(Orientation::Vertical, 6);
+        buff_popup.add_css_class("buff-popup");
+        buff_popup.set_halign(Align::Start);
+        buff_popup.set_valign(Align::Start);
+        buff_popup.set_margin_top(48);
+        buff_popup.set_margin_start(12);
+        buff_popup.set_visible(false);
+        hud_overlay.add_overlay(&buff_popup);
+
         Self {
             win,
             odds_banner,
@@ -453,6 +501,12 @@ impl OverlayHud {
             hero_select_box,
             hero_select_hdr_lbl,
             hero_select_cards_row,
+            buff_bar,
+            spell_pill,
+            gold_pill,
+            gem_pill,
+            refresh_pill,
+            buff_popup,
             last_input_region: RefCell::new(None),
         }
     }

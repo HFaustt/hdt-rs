@@ -180,6 +180,10 @@ pub struct AppConfig {
     #[serde(default = "default_hero_select_y")]
     pub hero_select_y: f64,
 
+    // Tavern Spell Power, Extra Gold, Blood Gem & Free Refresh tracker
+    #[serde(default = "default_true")]
+    pub show_buff_tracker: bool,
+
     // Saved portrait hover column bounds (fraction of screen width/height)
     #[serde(default = "default_col_x")]
     pub portrait_col_x: f64,
@@ -233,6 +237,7 @@ impl Default for AppConfig {
             show_hero_select_overlay: true,
             hero_stats_mmr_percentile: default_hero_stats_mmr(),
             hero_select_y: default_hero_select_y(),
+            show_buff_tracker: true,
             portrait_col_x: DEFAULT_COL_X,
             portrait_col_y: DEFAULT_COL_Y,
             portrait_col_w: DEFAULT_COL_W,

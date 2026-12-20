@@ -69,6 +69,7 @@ pub struct ControlPanel {
     pub tier7_cb: CheckButton,
     pub show_opp_cb: CheckButton,
     pub show_friendly_cb: CheckButton,
+    pub show_buff_tracker_cb: CheckButton,
     pub recap_menu_cb: CheckButton,
     pub recap_game_cb: CheckButton,
     pub ct_cb: CheckButton,
@@ -307,6 +308,8 @@ impl ControlPanel {
         show_opp_cb.set_active(cfg.show_opponent_board_hud);
         let show_friendly_cb = CheckButton::with_label("Show bottom-left Warband Power pill");
         show_friendly_cb.set_active(cfg.show_friendly_board_hud);
+        let show_buff_tracker_cb = CheckButton::with_label("Show Spell Power, Extra Gold & Blood Gem tracker");
+        show_buff_tracker_cb.set_active(cfg.show_buff_tracker);
         let recap_menu_cb = CheckButton::with_label("Show Session Recap between games");
         recap_menu_cb.set_active(cfg.show_session_recap_between_games);
         let recap_game_cb = CheckButton::with_label("Show Session Recap during matches");
@@ -325,6 +328,7 @@ impl ControlPanel {
             &tier7_cb,
             &show_opp_cb,
             &show_friendly_cb,
+            &show_buff_tracker_cb,
             &recap_menu_cb,
             &recap_game_cb,
             &ct_cb,
@@ -469,6 +473,7 @@ impl ControlPanel {
             tier7_cb,
             show_opp_cb,
             show_friendly_cb,
+            show_buff_tracker_cb,
             recap_menu_cb,
             recap_game_cb,
             ct_cb,

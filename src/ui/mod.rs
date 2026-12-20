@@ -5,7 +5,7 @@ mod theme;
 
 use crate::art_cache::{ArtCache, ArtKind, ArtPriority};
 use crate::bobs_buddy::BobsBuddyClient;
-use crate::card_defs::{race_short, CardDb, CardInfo, ALL_EFFECT_FILTERS};
+use crate::card_defs::{race_short, BuffKind, CardDb, CardInfo, ALL_EFFECT_FILTERS};
 use crate::config::{
     ensure_hearthstone_log_configs, logs_dir_size_bytes, AppConfig, OverlayTheme,
 };
@@ -13,12 +13,14 @@ use crate::hero_stats::{mmr_percentile_from_index, HeroStat, HeroStatsDb};
 use crate::history::MatchHistory;
 use crate::simulator::CombatOdds;
 use crate::state::{
-    BgPhase, CombatSimJob, GameTracker, HeroChoice, LobbyPlayer, MinionSnapshot, UiSnapshot,
+    BgBuffStats, BgPhase, CombatSimJob, GameTracker, HeroChoice, LobbyPlayer, MinionSnapshot,
+    UiSnapshot,
 };
 use crate::tailer::LogTailer;
 use cards::{
     clear_children, make_hero_list_row, make_hero_select_card, make_pool_card,
-    make_tile_minion_row, render_hover_board_popup, render_match_final_board, truncate,
+    make_tile_minion_row, render_buff_sources_popup, render_hover_board_popup,
+    render_match_final_board, truncate,
 };
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -62,6 +64,8 @@ struct SharedAppState {
     pending_hover_key: Option<String>,
     hovered_player_key: Option<String>,
     pinned_player_key: Option<String>,
+    hovered_buff_kind: Option<BuffKind>,
+    pinned_buff_kind: Option<BuffKind>,
     hovered_match_idx: Option<usize>,
     save_timer: Option<glib::SourceId>,
     art_refresh_timer: Option<glib::SourceId>,
@@ -82,6 +86,8 @@ struct SharedAppState {
     last_hist_sig: String,
     last_hero_select_sig: String,
     last_heroes_tab_sig: String,
+    last_buff_bar_sig: String,
+    last_buff_popup_sig: String,
     css_provider: Option<CssProvider>,
     only_hs_flag: Arc<AtomicBool>,
 }
@@ -130,6 +136,8 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
         pending_hover_key: None,
         hovered_player_key: None,
         pinned_player_key: None,
+        hovered_buff_kind: None,
+        pinned_buff_kind: None,
         hovered_match_idx: None,
         save_timer: None,
         art_refresh_timer: None,
@@ -149,6 +157,8 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
         last_hist_sig: String::new(),
         last_hero_select_sig: String::new(),
         last_heroes_tab_sig: String::new(),
+        last_buff_bar_sig: String::new(),
+        last_buff_popup_sig: String::new(),
         only_hs_flag,
     }));
 
@@ -365,6 +375,15 @@ fn preview_snapshot() -> UiSnapshot {
             },
         ],
         hero_choices: Vec::new(),
+        buffs: BgBuffStats {
+            spell_buff_atk: 2,
+            spell_buff_hp: 3,
+            spells_played: 7,
+            extra_gold_next_turn: 4,
+            free_refreshes: 1,
+            blood_gem_atk: 1,
+            blood_gem_hp: 2,
+        },
         active_log_session: "preview".into(),
         lines_parsed: 68719,
         status_message: "Preview active".into(),
@@ -478,6 +497,44 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
 
     hud.win.present();
     panel.win.present();
+
+    // --- Wire Buff Tracker Pills (Hover = show buff source minions, Click = pin) ---
+    for (pill, kind) in [
+        (&hud.spell_pill, BuffKind::SpellPower),
+        (&hud.gold_pill, BuffKind::ExtraGold),
+        (&hud.gem_pill, BuffKind::BloodGem),
+    ] {
+        let motion = EventControllerMotion::new();
+        let st_enter = Rc::clone(&state);
+        motion.connect_enter(move |_, _, _| {
+            let mut s = st_enter.borrow_mut();
+            s.hovered_buff_kind = Some(kind);
+            s.last_buff_popup_sig.clear();
+        });
+        let st_leave = Rc::clone(&state);
+        motion.connect_leave(move |_| {
+            let mut s = st_leave.borrow_mut();
+            if s.hovered_buff_kind == Some(kind) {
+                s.hovered_buff_kind = None;
+                s.last_buff_popup_sig.clear();
+            }
+        });
+        pill.add_controller(motion);
+
+        let click = GestureClick::new();
+        let st_click = Rc::clone(&state);
+        click.connect_released(move |_, _, _, _| {
+            let mut s = st_click.borrow_mut();
+            if s.pinned_buff_kind == Some(kind) {
+                s.pinned_buff_kind = None;
+            } else {
+                s.pinned_buff_kind = Some(kind);
+            }
+            s.last_buff_bar_sig.clear();
+            s.last_buff_popup_sig.clear();
+        });
+        pill.add_controller(click);
+    }
 
     // --- Wire Overlay Chips ---
     {
@@ -728,6 +785,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     bind_bool!(panel.recap_game_cb, show_session_recap_in_game);
     bind_bool!(panel.show_opp_cb, show_opponent_board_hud);
     bind_bool!(panel.show_friendly_cb, show_friendly_board_hud);
+    bind_bool!(panel.show_buff_tracker_cb, show_buff_tracker);
     bind_bool!(panel.hide_timers_cb, hide_timers);
     bind_bool!(panel.timer_alert_cb, timer_alert);
 
@@ -1243,6 +1301,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             s.last_live_sig.clear();
             s.last_hist_sig.clear();
             s.last_hero_select_sig.clear();
+            s.last_buff_popup_sig.clear();
             if s.art_refresh_timer.is_none() {
                 let st_deb = Rc::clone(&state);
                 let id = glib::timeout_add_local_once(Duration::from_millis(250), move || {
@@ -2090,6 +2149,152 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             }
         }
 
+        // --- ZONE 6: Top-Left Spell Power, Extra Gold, Blood Gem & Free Refresh Tracker ---
+        let (show_buff_cfg, active_buff_kind, is_buff_pinned) = {
+            let s = state.borrow();
+            let (kind, pinned) = if let Some(hk) = s.hovered_buff_kind {
+                (Some(hk), s.pinned_buff_kind == Some(hk))
+            } else if let Some(pk) = s.pinned_buff_kind {
+                (Some(pk), true)
+            } else {
+                (None, false)
+            };
+            (s.config.show_buff_tracker, kind, pinned)
+        };
+        let show_buff_bar = show_buff_cfg && in_match && !show_hero_select;
+        if hud.buff_bar.is_visible() != show_buff_bar {
+            hud.buff_bar.set_visible(show_buff_bar);
+        }
+        let has_quilboar = hud_snap.available_tribes.iter().any(|t| t == "Quilboar");
+        let show_gem_pill = has_quilboar
+            || hud_snap.buffs.blood_gem_atk > 0
+            || hud_snap.buffs.blood_gem_hp > 0;
+        let show_refresh_pill = hud_snap.buffs.free_refreshes > 0;
+
+        if show_buff_bar {
+            let b = &hud_snap.buffs;
+            let bar_sig = format!(
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}",
+                b.spell_buff_atk,
+                b.spell_buff_hp,
+                b.spells_played,
+                b.extra_gold_next_turn,
+                b.free_refreshes,
+                b.blood_gem_atk,
+                b.blood_gem_hp,
+                show_gem_pill,
+                show_refresh_pill,
+                active_buff_kind
+            );
+            if bar_sig != state.borrow().last_buff_bar_sig {
+                state.borrow_mut().last_buff_bar_sig = bar_sig;
+
+                hud.spell_pill
+                    .set_text(&format!("✦ +{}/+{}", b.spell_buff_atk, b.spell_buff_hp));
+                if b.spell_buff_atk > 0 || b.spell_buff_hp > 0 {
+                    hud.spell_pill.add_css_class("buff-pill-spell");
+                } else {
+                    hud.spell_pill.remove_css_class("buff-pill-spell");
+                }
+                if active_buff_kind == Some(BuffKind::SpellPower) {
+                    hud.spell_pill.add_css_class("buff-pill-active");
+                } else {
+                    hud.spell_pill.remove_css_class("buff-pill-active");
+                }
+
+                hud.gold_pill
+                    .set_text(&format!("● +{}g", b.extra_gold_next_turn));
+                if b.extra_gold_next_turn > 0 {
+                    hud.gold_pill.add_css_class("buff-pill-gold");
+                } else {
+                    hud.gold_pill.remove_css_class("buff-pill-gold");
+                }
+                if active_buff_kind == Some(BuffKind::ExtraGold) {
+                    hud.gold_pill.add_css_class("buff-pill-active");
+                } else {
+                    hud.gold_pill.remove_css_class("buff-pill-active");
+                }
+
+                hud.gem_pill.set_visible(show_gem_pill);
+                hud.gem_pill
+                    .set_text(&format!("◆ +{}/+{}", 1 + b.blood_gem_atk, 1 + b.blood_gem_hp));
+                if b.blood_gem_atk > 0 || b.blood_gem_hp > 0 {
+                    hud.gem_pill.add_css_class("buff-pill-gem");
+                } else {
+                    hud.gem_pill.remove_css_class("buff-pill-gem");
+                }
+                if active_buff_kind == Some(BuffKind::BloodGem) {
+                    hud.gem_pill.add_css_class("buff-pill-active");
+                } else {
+                    hud.gem_pill.remove_css_class("buff-pill-active");
+                }
+
+                hud.refresh_pill.set_visible(show_refresh_pill);
+                hud.refresh_pill.set_text(&format!("↻ {}", b.free_refreshes));
+            }
+        }
+
+        if show_buff_bar {
+            if let Some(kind) = active_buff_kind {
+                let b = &hud_snap.buffs;
+                let popup_sig = format!(
+                    "{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    kind,
+                    is_buff_pinned,
+                    b.spell_buff_atk,
+                    b.spell_buff_hp,
+                    b.spells_played,
+                    b.extra_gold_next_turn,
+                    b.blood_gem_atk,
+                    b.blood_gem_hp,
+                    include_t7,
+                    hud_snap.is_duos,
+                    hud_snap.available_tribes.join(",")
+                );
+                if popup_sig != state.borrow().last_buff_popup_sig {
+                    state.borrow_mut().last_buff_popup_sig = popup_sig;
+                    let active_set: HashSet<String> =
+                        hud_snap.available_tribes.iter().cloned().collect();
+                    let minions: Vec<CardInfo> = state
+                        .borrow()
+                        .db
+                        .buff_source_minions(kind, include_t7, &active_set, hud_snap.is_duos)
+                        .into_iter()
+                        .cloned()
+                        .collect();
+                    clear_children(&hud.buff_popup);
+                    let on_close: Option<Box<dyn Fn()>> = if is_buff_pinned {
+                        let st_c = Rc::clone(&state);
+                        Some(Box::new(move || {
+                            let mut s = st_c.borrow_mut();
+                            s.pinned_buff_kind = None;
+                            s.last_buff_bar_sig.clear();
+                            s.last_buff_popup_sig.clear();
+                        }))
+                    } else {
+                        None
+                    };
+                    let mut st = state.borrow_mut();
+                    render_buff_sources_popup(
+                        &hud.buff_popup,
+                        kind,
+                        b,
+                        &minions,
+                        is_buff_pinned,
+                        on_close,
+                        &mut st.art,
+                    );
+                }
+                if !hud.buff_popup.is_visible() {
+                    hud.buff_popup.set_visible(true);
+                }
+            } else if hud.buff_popup.is_visible() {
+                hud.buff_popup.set_visible(false);
+            }
+        } else if hud.buff_popup.is_visible() {
+            hud.buff_popup.set_visible(false);
+        }
+
         // --- Cached Wayland Input Region ---
         if should_show_overlay {
             hud.update_input_region(
@@ -2097,6 +2302,8 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 &[
                     (&hud.portrait_col, hv && !show_hero_select),
                     (&hud.hover_popup, is_pinned_active && hud.hover_popup.is_visible()),
+                    (&hud.buff_bar, show_buff_bar),
+                    (&hud.buff_popup, is_buff_pinned && hud.buff_popup.is_visible()),
                     (&hud.top_right_bar, true),
                     (&hud.browser_card, show_ov_browser),
                     (&hud.session_card, show_recap && !show_hero_select),

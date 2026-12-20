@@ -90,6 +90,17 @@ impl MinionSnapshot {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct BgBuffStats {
+    pub spell_buff_atk: i32,
+    pub spell_buff_hp: i32,
+    pub spells_played: u32,
+    pub extra_gold_next_turn: i32,
+    pub free_refreshes: i32,
+    pub blood_gem_atk: i32,
+    pub blood_gem_hp: i32,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct HeroChoice {
     pub entity_id: i32,
     pub card_id: String,
@@ -164,6 +175,13 @@ pub struct Entity {
     pub cleave: bool,
     pub deathrattle: bool,
     pub playstate: String,
+    pub spell_buff_atk: i32,
+    pub spell_buff_hp: i32,
+    pub spells_played: u32,
+    pub extra_gold_next_turn: i32,
+    pub free_refreshes: i32,
+    pub blood_gem_atk: i32,
+    pub blood_gem_hp: i32,
 }
 
 impl Entity {
@@ -275,6 +293,7 @@ pub struct UiSnapshot {
     pub last_opponent_seen_turn: Option<u32>,
     pub lobby: Vec<LobbyPlayer>,
     pub hero_choices: Vec<HeroChoice>,
+    pub buffs: BgBuffStats,
     pub available_tribes: Vec<String>,
     pub banned_tribes: Vec<String>,
     pub damage_cap: Option<i32>,
@@ -303,6 +322,7 @@ impl Default for UiSnapshot {
             last_opponent_seen_turn: None,
             lobby: Vec::new(),
             hero_choices: Vec::new(),
+            buffs: BgBuffStats::default(),
             available_tribes: Vec::new(),
             banned_tribes: Vec::new(),
             damage_cap: None,
@@ -753,6 +773,13 @@ impl GameTracker {
                 "STEALTH" => ent.stealth = num != 0,
                 "DEATHRATTLE" => ent.deathrattle = num != 0,
                 "PLAYSTATE" => ent.playstate = value.to_string(),
+                "TAVERN_SPELL_ATTACK_INCREASE" => ent.spell_buff_atk = num.max(0),
+                "TAVERN_SPELL_HEALTH_INCREASE" => ent.spell_buff_hp = num.max(0),
+                "NUM_SPELLS_PLAYED_THIS_GAME" => ent.spells_played = num.max(0) as u32,
+                "BACON_PLAYER_EXTRA_GOLD_NEXT_TURN" => ent.extra_gold_next_turn = num.max(0),
+                "BACON_FREE_REFRESH_COUNT" => ent.free_refreshes = num.max(0),
+                "BACON_BLOODGEMBUFFATKVALUE" => ent.blood_gem_atk = num.max(0),
+                "BACON_BLOODGEMBUFFHEALTHVALUE" => ent.blood_gem_hp = num.max(0),
                 _ => {}
             }
             ent_card_type = ent.card_type;
@@ -1310,6 +1337,20 @@ impl GameTracker {
             Vec::new()
         };
 
+        let buffs = self
+            .local_player_entity_id
+            .and_then(|id| self.entities.get(&id))
+            .map(|e| BgBuffStats {
+                spell_buff_atk: e.spell_buff_atk,
+                spell_buff_hp: e.spell_buff_hp,
+                spells_played: e.spells_played,
+                extra_gold_next_turn: e.extra_gold_next_turn,
+                free_refreshes: e.free_refreshes,
+                blood_gem_atk: e.blood_gem_atk,
+                blood_gem_hp: e.blood_gem_hp,
+            })
+            .unwrap_or_default();
+
         UiSnapshot {
             scene_mode: self.scene_mode.clone(),
             is_battlegrounds: self.is_battlegrounds,
@@ -1331,6 +1372,7 @@ impl GameTracker {
             last_opponent_seen_turn: self.last_opponent_seen_turn,
             lobby: dedup,
             hero_choices,
+            buffs,
             available_tribes,
             banned_tribes,
             damage_cap: self.damage_cap,
@@ -1445,5 +1487,32 @@ mod tests {
         assert_eq!(snap.hero_choices[0].armor, 18);
         assert_eq!(snap.hero_choices[1].card_id, "TB_BaconShop_HERO_23");
         assert_eq!(snap.hero_choices[1].armor, 10);
+    }
+
+    #[test]
+    fn tracks_spell_power_extra_gold_blood_gems_and_free_refreshes() {
+        let db = CardDb::default();
+        let mut t = GameTracker::new(100);
+        t.local_player_entity_id = Some(6);
+        let lines = [
+            "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=TAVERN_SPELL_ATTACK_INCREASE value=2",
+            "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=TAVERN_SPELL_HEALTH_INCREASE value=3",
+            "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=NUM_SPELLS_PLAYED_THIS_GAME value=7",
+            "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=BACON_PLAYER_EXTRA_GOLD_NEXT_TURN value=4",
+            "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=BACON_FREE_REFRESH_COUNT value=2",
+            "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=BACON_BLOODGEMBUFFATKVALUE value=1",
+            "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=BACON_BLOODGEMBUFFHEALTHVALUE value=2",
+        ];
+        for l in lines {
+            t.feed_power_line(l, &db, None);
+        }
+        let b = t.snapshot(&db).buffs;
+        assert_eq!(b.spell_buff_atk, 2);
+        assert_eq!(b.spell_buff_hp, 3);
+        assert_eq!(b.spells_played, 7);
+        assert_eq!(b.extra_gold_next_turn, 4);
+        assert_eq!(b.free_refreshes, 2);
+        assert_eq!(b.blood_gem_atk, 1);
+        assert_eq!(b.blood_gem_hp, 2);
     }
 }
