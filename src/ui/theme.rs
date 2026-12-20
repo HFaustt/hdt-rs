@@ -129,7 +129,9 @@ window.overlay-win {{
     background-color: rgba(255, 255, 255, 0.08);
     border: 1px solid {border};
     border-radius: 999px;
-    padding: 2px 9px;
+    padding: 2px 10px;
+    min-height: 22px;
+    min-width: 0px;
     font-size: 10.5px;
     font-weight: 700;
     color: {text};

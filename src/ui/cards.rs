@@ -454,6 +454,8 @@ pub fn render_hover_board_popup(
     if let Some(close_cb) = on_close {
         let close_btn = Button::with_label("×");
         close_btn.add_css_class("hud-close-btn");
+        close_btn.set_focus_on_click(false);
+        close_btn.set_can_focus(false);
         close_btn.set_valign(Align::Start);
         close_btn.set_tooltip_text(Some("Dismiss pinned board"));
         close_btn.connect_clicked(move |_| close_cb());

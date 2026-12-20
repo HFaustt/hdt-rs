@@ -23,9 +23,8 @@ pub struct OverlayHud {
     pub turn_lbl: Label,
     pub phase_lbl: Label,
     pub timer_lbl: Label,
-    pub pool_chip_btn: GtkBox,
-    pub pool_chip_lbl: Label,
-    pub gear_chip: GtkBox,
+    pub pool_chip_btn: Button,
+    pub gear_chip: Button,
     pub portrait_col: GtkBox,
     pub hover_popup: GtkBox,
     pub browser_card: GtkBox,
@@ -46,7 +45,7 @@ pub struct OverlayHud {
     pub hero_select_box: GtkBox,
     pub hero_select_hdr_lbl: Label,
     pub hero_select_cards_row: GtkBox,
-    last_input_region: RefCell<Option<(bool, Vec<(i32, i32, i32, i32)>)>>,
+    last_input_region: RefCell<Option<(usize, bool, Vec<(i32, i32, i32, i32)>)>>,
 }
 
 impl OverlayHud {
@@ -169,14 +168,17 @@ impl OverlayHud {
         let timer_lbl = Label::new(Some("0:00"));
         timer_lbl.add_css_class("hud-timer");
 
-        let pool_chip_btn = GtkBox::new(Orientation::Horizontal, 0);
+        let pool_chip_btn = Button::with_label("POOL ▾");
         pool_chip_btn.add_css_class("hud-chip-btn");
-        let pool_chip_lbl = Label::new(Some("POOL ▾"));
-        pool_chip_btn.append(&pool_chip_lbl);
+        pool_chip_btn.set_focus_on_click(false);
+        pool_chip_btn.set_can_focus(false);
+        pool_chip_btn.set_tooltip_text(Some("Toggle Battlegrounds Minion Pool drawer"));
 
-        let gear_chip = GtkBox::new(Orientation::Horizontal, 0);
+        let gear_chip = Button::with_label("⚙");
         gear_chip.add_css_class("hud-chip-btn");
-        gear_chip.append(&Label::new(Some("⚙")));
+        gear_chip.set_focus_on_click(false);
+        gear_chip.set_can_focus(false);
+        gear_chip.set_tooltip_text(Some("Open hdt-rs Control Panel & Settings"));
 
         top_right_bar.append(&turn_lbl);
         top_right_bar.append(&phase_lbl);
@@ -224,6 +226,8 @@ impl OverlayHud {
         ov_browser_hint.add_css_class("hud-muted");
         let browser_close_btn = Button::with_label("×");
         browser_close_btn.add_css_class("hud-close-btn");
+        browser_close_btn.set_focus_on_click(false);
+        browser_close_btn.set_can_focus(false);
         browser_close_btn.set_tooltip_text(Some("Close pool drawer"));
         ov_browser_hdr_row.append(&ov_browser_hdr);
         ov_browser_hdr_row.append(&ov_browser_hint);
@@ -257,6 +261,8 @@ impl OverlayHud {
             };
             let b = Button::with_label(&lbl);
             b.add_css_class("tier-pill-btn");
+            b.set_focus_on_click(false);
+            b.set_can_focus(false);
             if t.is_none() {
                 b.add_css_class("tier-pill-active");
             }
@@ -274,6 +280,8 @@ impl OverlayHud {
         for (idx, &eff) in ALL_EFFECT_FILTERS.iter().enumerate() {
             let b = Button::with_label(effect_short_label(eff));
             b.add_css_class("filter-chip");
+            b.set_focus_on_click(false);
+            b.set_can_focus(false);
             b.set_tooltip_text(Some(eff));
             if idx == 0 {
                 b.add_css_class("filter-chip-active");
@@ -387,7 +395,6 @@ impl OverlayHud {
             phase_lbl,
             timer_lbl,
             pool_chip_btn,
-            pool_chip_lbl,
             gear_chip,
             portrait_col,
             hover_popup,
@@ -436,11 +443,12 @@ impl OverlayHud {
         }
     }
 
-    /// Updates Wayland input region only when `(click_through, visible rects)` actually changed.
+    /// Updates Wayland input region only when `(surface, click_through, visible rects)` changed.
     pub fn update_input_region(&self, click_through: bool, targets: &[(&GtkBox, bool)]) {
         let Some(surface) = self.win.surface() else {
             return;
         };
+        let surface_id = surface.as_ptr() as usize;
         let rects: Vec<(i32, i32, i32, i32)> = if !click_through {
             vec![(0, 0, self.win.width().max(1), self.win.height().max(1))]
         } else {
@@ -448,29 +456,40 @@ impl OverlayHud {
             for (widget, enabled) in targets {
                 if *enabled && widget.is_visible() {
                     if let Some(bounds) = widget.compute_bounds(&self.win) {
-                        v.push((
-                            bounds.x().floor() as i32,
-                            bounds.y().floor() as i32,
-                            bounds.width().ceil().max(1.0) as i32,
-                            bounds.height().ceil().max(1.0) as i32,
-                        ));
+                        let bw = bounds.width().ceil();
+                        let bh = bounds.height().ceil();
+                        if bw >= 4.0 && bh >= 4.0 {
+                            v.push((
+                                (bounds.x().floor() as i32 - 2).max(0),
+                                (bounds.y().floor() as i32 - 2).max(0),
+                                bw as i32 + 4,
+                                bh as i32 + 4,
+                            ));
+                        }
                     }
                 }
             }
             v
         };
 
-        let key = (click_through, rects);
+        // Never permanently cache an empty region while waiting for initial widget layout
+        let any_expected = !click_through || targets.iter().any(|(w, en)| *en && w.is_visible());
+        if any_expected && rects.is_empty() {
+            return;
+        }
+
+        let key = (surface_id, click_through, rects);
         if self.last_input_region.borrow().as_ref() == Some(&key) {
             return;
         }
 
         let region = cairo::Region::create();
-        for &(x, y, w, h) in &key.1 {
+        for &(x, y, w, h) in &key.2 {
             let rect = cairo::RectangleInt::new(x, y, w, h);
             let _ = region.union_rectangle(&rect);
         }
         surface.set_input_region(Some(&region));
+        surface.queue_render();
         *self.last_input_region.borrow_mut() = Some(key);
     }
 

@@ -404,6 +404,17 @@ fn preview_hero_choices() -> Vec<HeroChoice> {
     ]
 }
 
+fn present_control_panel(win: &gtk4::ApplicationWindow) {
+    win.present();
+    // On Hyprland, `present()` alone won't raise a tiled window above a fullscreen game on the
+    // same workspace; ask Hyprland to focus it cleanly on a detached thread.
+    thread::spawn(|| {
+        let _ = Command::new("hyprctl")
+            .args(["dispatch", "focuswindow", "class:dev.faust.hdt-rs"])
+            .output();
+    });
+}
+
 fn format_diag_text(state: &SharedAppState, log_cfg_status: &str) -> String {
     let cards_info = format!(
         "{} ({} cards, build {})",
@@ -458,19 +469,24 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         .diag_lbl
         .set_text(&format_diag_text(&state.borrow(), &log_cfg_status));
 
+    {
+        let hud_map = Rc::clone(&hud);
+        hud.win.connect_map(move |_| {
+            hud_map.invalidate_input_region();
+        });
+    }
+
     hud.win.present();
     panel.win.present();
 
     // --- Wire Overlay Chips ---
     {
         let st = Rc::clone(&state);
-        let click = GestureClick::new();
-        click.connect_released(move |_, _, _, _| {
+        hud.pool_chip_btn.connect_clicked(move |_| {
             let mut s = st.borrow_mut();
             s.browser_expanded = !s.browser_expanded;
             s.last_ov_browser_sig.clear();
         });
-        hud.pool_chip_btn.add_controller(click);
     }
     {
         let st = Rc::clone(&state);
@@ -482,11 +498,9 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     }
     {
         let pw = panel.win.clone();
-        let click = GestureClick::new();
-        click.connect_released(move |_, _, _, _| {
-            pw.present();
+        hud.gear_chip.connect_clicked(move |_| {
+            present_control_panel(&pw);
         });
-        hud.gear_chip.add_controller(click);
     }
 
     let preview_snap_rc: Rc<UiSnapshot> = Rc::new(preview_snapshot());
@@ -1339,6 +1353,9 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let should_show_overlay = user_vis && (is_preview || !only_hs || hs_ws_vis);
         if hud.win.is_visible() != should_show_overlay {
             hud.win.set_visible(should_show_overlay);
+            if should_show_overlay {
+                hud.invalidate_input_region();
+            }
         }
 
         let hud_snap: Rc<UiSnapshot> = if is_preview {
@@ -1458,10 +1475,10 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             hud.pool_chip_btn.set_visible(show_browser_btn);
             if browser_expanded {
                 hud.pool_chip_btn.add_css_class("hud-chip-active");
-                hud.pool_chip_lbl.set_text("POOL ▴");
+                hud.pool_chip_btn.set_label("POOL ▴");
             } else {
                 hud.pool_chip_btn.remove_css_class("hud-chip-active");
-                hud.pool_chip_lbl.set_text("POOL ▾");
+                hud.pool_chip_btn.set_label("POOL ▾");
             }
         }
 
@@ -1657,6 +1674,8 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 clear_children(&hud.ov_tribes_box);
                 let all_btn = Button::with_label("All");
                 all_btn.add_css_class("filter-chip");
+                all_btn.set_focus_on_click(false);
+                all_btn.set_can_focus(false);
                 if cur_tribe.is_none() {
                     all_btn.add_css_class("filter-chip-active");
                 }
@@ -1680,6 +1699,8 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 for tr in &hud_snap.available_tribes {
                     let b = Button::with_label(race_short(tr));
                     b.add_css_class("filter-chip");
+                    b.set_focus_on_click(false);
+                    b.set_can_focus(false);
                     b.set_tooltip_text(Some(tr));
                     if cur_tribe.as_deref() == Some(tr.as_str()) {
                         b.add_css_class("filter-chip-active");
@@ -1948,7 +1969,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                                 s.last_hist_sig.clear();
                             }
                             p_c.stack.set_visible_child_name("history");
-                            p_c.win.present();
+                            present_control_panel(&p_c.win);
                         });
                         r.add_controller(click);
                         hud.session_games_box.append(&r);
