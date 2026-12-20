@@ -71,13 +71,6 @@ impl MatchHistory {
         write_atomic(&Self::path(), text.as_bytes())
     }
 
-    #[cfg(test)]
-    pub fn has_match_key(&self, key: &str) -> bool {
-        self.matches
-            .iter()
-            .any(|m| m.match_key.as_deref() == Some(key))
-    }
-
     /// Inserts or updates a match sharing the same `match_key` (prevents duplicates on restart!).
     pub fn record_or_update(&mut self, m: CompletedMatch) -> bool {
         if let Some(ref key) = m.match_key {

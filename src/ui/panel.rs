@@ -1,5 +1,6 @@
 use crate::card_defs::ALL_EFFECT_FILTERS;
 use crate::config::{AppConfig, OverlayTheme};
+use crate::hero_stats::{mmr_percentile_to_index, MMR_PERCENTILES};
 use gtk4::prelude::*;
 use gtk4::{
     Align, Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, DropDown, Entry,
@@ -36,6 +37,12 @@ pub struct ControlPanel {
     pub effect_dd: DropDown,
     pub pool_count_lbl: Label,
     pub pool_grid: FlowBox,
+    // Heroes tab
+    pub hero_search_entry: Entry,
+    pub hero_sort_dd: DropDown,
+    pub hero_mmr_dd: DropDown,
+    pub hero_stats_summary_lbl: Label,
+    pub hero_list_box: GtkBox,
     // Live tab
     pub live_status_lbl: Label,
     pub live_tribes_lbl: Label,
@@ -52,6 +59,10 @@ pub struct ControlPanel {
     pub bob_combat_cb: CheckButton,
     pub bob_shop_cb: CheckButton,
     pub hover_cb: CheckButton,
+    pub hero_select_cb: CheckButton,
+    pub preview_hero_select_cb: CheckButton,
+    pub hero_select_y_spin: SpinButton,
+    pub hero_mmr_settings_dd: DropDown,
     pub tier_tribe_cb: CheckButton,
     pub show_lobby_cb: CheckButton,
     pub browser_btn_cb: CheckButton,
@@ -74,6 +85,7 @@ pub struct ControlPanel {
     pub fix_cfg_btn: Button,
     pub rebuild_btn: Button,
     pub fetch_btn: Button,
+    pub fetch_heroes_btn: Button,
     pub diag_lbl: Label,
     pub action_status_lbl: Label,
 }
@@ -166,7 +178,46 @@ impl ControlPanel {
         pool_tab.append(&pool_scroll);
         stack.add_titled(&pool_tab, Some("pool"), "Minion Pool");
 
-        // --- TAB 2: Live Match ---
+        // --- TAB 2: Hero Tier List ---
+        let heroes_tab = GtkBox::new(Orientation::Vertical, 8);
+        heroes_tab.set_margin_top(6);
+        let hero_filter_row = GtkBox::new(Orientation::Horizontal, 6);
+        let hero_search_entry = Entry::new();
+        hero_search_entry.set_placeholder_text(Some("Search hero name..."));
+        hero_search_entry.set_hexpand(true);
+        let hero_sort_dd = DropDown::new(
+            Some(StringList::new(&[
+                "Sort: Tier / Avg Place",
+                "Sort: Pick Rate",
+                "Sort: Top 4%",
+                "Sort: 1st Place%",
+            ])),
+            None::<gtk4::Expression>,
+        );
+        let mmr_labels: Vec<&str> = MMR_PERCENTILES.iter().map(|&(_, lbl)| lbl).collect();
+        let hero_mmr_dd = DropDown::new(
+            Some(StringList::new(&mmr_labels)),
+            None::<gtk4::Expression>,
+        );
+        hero_mmr_dd.set_selected(mmr_percentile_to_index(cfg.hero_stats_mmr_percentile));
+        hero_filter_row.append(&hero_search_entry);
+        hero_filter_row.append(&hero_sort_dd);
+        hero_filter_row.append(&hero_mmr_dd);
+        heroes_tab.append(&hero_filter_row);
+
+        let hero_stats_summary_lbl = Label::new(Some("Loading Battlegrounds hero stats…"));
+        hero_stats_summary_lbl.add_css_class("hud-muted");
+        hero_stats_summary_lbl.set_halign(Align::Start);
+        heroes_tab.append(&hero_stats_summary_lbl);
+
+        let heroes_scroll = ScrolledWindow::new();
+        heroes_scroll.set_vexpand(true);
+        let hero_list_box = GtkBox::new(Orientation::Vertical, 4);
+        heroes_scroll.set_child(Some(&hero_list_box));
+        heroes_tab.append(&heroes_scroll);
+        stack.add_titled(&heroes_tab, Some("heroes"), "Heroes");
+
+        // --- TAB 3: Live Match ---
         let live_scroll = ScrolledWindow::new();
         live_scroll.set_vexpand(true);
         let live_box = GtkBox::new(Orientation::Vertical, 10);
@@ -240,6 +291,10 @@ impl ControlPanel {
         bob_shop_cb.set_active(cfg.show_bobs_buddy_during_shopping);
         let hover_cb = CheckButton::with_label("Hover in-game portraits for last-seen board");
         hover_cb.set_active(cfg.interactive_lobby_hover);
+        let hero_select_cb = CheckButton::with_label("Show Hero Tier & Pick Rate during Hero Select");
+        hero_select_cb.set_active(cfg.show_hero_select_overlay);
+        let preview_hero_select_cb = CheckButton::with_label("Preview Hero Select strip (for positioning)");
+        preview_hero_select_cb.set_active(false);
         let tier_tribe_cb = CheckButton::with_label("Show Tier & main Tribe chips on portraits");
         tier_tribe_cb.set_active(cfg.show_leaderboard_tier_and_tribe);
         let show_lobby_cb = CheckButton::with_label("Show 'T#' seen turn badge on portraits");
@@ -261,6 +316,8 @@ impl ControlPanel {
         for w in [
             &bob_combat_cb,
             &bob_shop_cb,
+            &hero_select_cb,
+            &preview_hero_select_cb,
             &hover_cb,
             &tier_tribe_cb,
             &show_lobby_cb,
@@ -296,7 +353,16 @@ impl ControlPanel {
         let sim_spin = SpinButton::with_range(500.0, 20000.0, 500.0);
         sim_spin.set_value(cfg.sim_iterations as f64);
         sim_row.append(&sim_spin);
+        let hero_mmr_row = GtkBox::new(Orientation::Horizontal, 8);
+        hero_mmr_row.append(&Label::new(Some("Hero stats MMR bracket:")));
+        let hero_mmr_settings_dd = DropDown::new(
+            Some(StringList::new(&mmr_labels)),
+            None::<gtk4::Expression>,
+        );
+        hero_mmr_settings_dd.set_selected(mmr_percentile_to_index(cfg.hero_stats_mmr_percentile));
+        hero_mmr_row.append(&hero_mmr_settings_dd);
         grp_sim.append(&delay_row);
+        grp_sim.append(&hero_mmr_row);
         grp_sim.append(&hide_timers_cb);
         grp_sim.append(&timer_alert_row);
         grp_sim.append(&sim_row);
@@ -316,8 +382,11 @@ impl ControlPanel {
         let col_h_spin = SpinButton::with_range(0.3, 0.9, 0.005);
         col_h_spin.set_digits(3);
         col_h_spin.set_value(cfg.portrait_col_h);
+        let hero_select_y_spin = SpinButton::with_range(0.05, 0.85, 0.005);
+        hero_select_y_spin.set_digits(3);
+        hero_select_y_spin.set_value(cfg.hero_select_y);
         let reset_cal_btn = Button::with_label("Reset");
-        reset_cal_btn.set_tooltip_text(Some("Restore default 16:10 portrait hitbox coordinates"));
+        reset_cal_btn.set_tooltip_text(Some("Restore default 16:10 calibration coordinates"));
         cal_row.append(&Label::new(Some("X:")));
         cal_row.append(&col_x_spin);
         cal_row.append(&Label::new(Some("Y:")));
@@ -326,15 +395,19 @@ impl ControlPanel {
         cal_row.append(&col_w_spin);
         cal_row.append(&Label::new(Some("H:")));
         cal_row.append(&col_h_spin);
+        cal_row.append(&Label::new(Some("HeroY:")));
+        cal_row.append(&hero_select_y_spin);
         cal_row.append(&reset_cal_btn);
 
         let btn_row = GtkBox::new(Orientation::Horizontal, 8);
         let fix_cfg_btn = Button::with_label("Verify log.config");
         let rebuild_btn = Button::with_label("Reload Local XML");
         let fetch_btn = Button::with_label("Update Cards (HSJSON)");
+        let fetch_heroes_btn = Button::with_label("Update Hero Stats");
         btn_row.append(&fix_cfg_btn);
         btn_row.append(&rebuild_btn);
         btn_row.append(&fetch_btn);
+        btn_row.append(&fetch_heroes_btn);
 
         let diag_lbl = Label::new(Some(""));
         diag_lbl.add_css_class("hud-muted");
@@ -368,6 +441,11 @@ impl ControlPanel {
             effect_dd,
             pool_count_lbl,
             pool_grid,
+            hero_search_entry,
+            hero_sort_dd,
+            hero_mmr_dd,
+            hero_stats_summary_lbl,
+            hero_list_box,
             live_status_lbl,
             live_tribes_lbl,
             live_lobby_box,
@@ -381,6 +459,10 @@ impl ControlPanel {
             bob_combat_cb,
             bob_shop_cb,
             hover_cb,
+            hero_select_cb,
+            preview_hero_select_cb,
+            hero_select_y_spin,
+            hero_mmr_settings_dd,
             tier_tribe_cb,
             show_lobby_cb,
             browser_btn_cb,
@@ -403,6 +485,7 @@ impl ControlPanel {
             fix_cfg_btn,
             rebuild_btn,
             fetch_btn,
+            fetch_heroes_btn,
             diag_lbl,
             action_status_lbl,
         }

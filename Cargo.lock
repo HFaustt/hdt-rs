@@ -582,6 +582,7 @@ name = "hdt-rs"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "flate2",
  "gtk4",
  "gtk4-layer-shell",
  "quick-xml",

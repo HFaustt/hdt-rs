@@ -2,6 +2,7 @@ mod art_cache;
 mod bobs_buddy;
 mod card_defs;
 mod config;
+mod hero_stats;
 mod history;
 mod log_parser;
 mod simulator;
@@ -26,6 +27,7 @@ fn main() {
                 println!("  hdt-rs                    Launch GTK4 layer-shell overlay & control panel");
                 println!("  hdt-rs --check-config     Verify paths, log.config, client.config, CardDefs");
                 println!("  hdt-rs --refresh-cards    Fetch latest cards.json from HearthstoneJSON");
+                println!("  hdt-rs --refresh-heroes   Fetch latest BG hero tier/pick-rate stats");
                 println!("  hdt-rs --replay <file>    Offline replay of a Hearthstone Power.log");
                 return;
             }
@@ -60,6 +62,31 @@ fn main() {
                         db.build
                     ),
                     Err(e) => eprintln!("CardDb error: {e}"),
+                }
+                match hero_stats::HeroStatsDb::load_or_fetch_sync(cfg.hero_stats_mmr_percentile) {
+                    Ok(hdb) => println!(
+                        "HeroStats loaded: {} heroes ({}, updated {})",
+                        hdb.len(),
+                        hdb.mmr_label(),
+                        hdb.last_updated
+                    ),
+                    Err(e) => eprintln!("HeroStats warning: {e}"),
+                }
+                return;
+            }
+            "--refresh-heroes" => {
+                let cfg = AppConfig::load_readonly();
+                match hero_stats::HeroStatsDb::fetch_live(cfg.hero_stats_mmr_percentile) {
+                    Ok(hdb) => println!(
+                        "Refreshed {} heroes ({}, updated {})",
+                        hdb.len(),
+                        hdb.mmr_label(),
+                        hdb.last_updated
+                    ),
+                    Err(e) => {
+                        eprintln!("Failed to refresh hero stats: {e}");
+                        std::process::exit(1);
+                    }
                 }
                 return;
             }

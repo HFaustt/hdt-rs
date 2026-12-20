@@ -511,6 +511,89 @@ window.overlay-win {{
     background-color: rgba(239, 68, 68, 0.22);
     border-color: #f87171;
 }}
+
+/* --- Hero Select (Mulligan) Tier & Pick-Rate Overlay --- */
+.hero-select-card {{
+    background-color: {popup_bg};
+    border: 1.5px solid {border};
+    border-radius: 12px;
+    padding: 8px 11px;
+    color: {text};
+    font-family: "Inter", "JetBrains Mono", sans-serif;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.52);
+    font-variant-numeric: tabular-nums;
+}}
+.hero-select-best {{
+    border-color: #fbbf24;
+    box-shadow: 0 0 16px rgba(251, 191, 36, 0.36), 0 10px 26px rgba(0, 0, 0, 0.55);
+}}
+.hero-tier-badge {{
+    border-radius: 6px;
+    padding: 1px 7px;
+    font-size: 12px;
+    font-weight: 900;
+    min-width: 24px;
+}}
+.hero-tier-s {{
+    background: linear-gradient(180deg, #fbbf24 0%, #d97706 100%);
+    color: #1c1917;
+}}
+.hero-tier-a {{
+    background: linear-gradient(180deg, #34d399 0%, #059669 100%);
+    color: #052e16;
+}}
+.hero-tier-b {{
+    background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+    color: #082f49;
+}}
+.hero-tier-c {{
+    background-color: rgba(148, 163, 184, 0.32);
+    border: 1px solid rgba(148, 163, 184, 0.45);
+    color: #e2e8f0;
+}}
+.hero-tier-d {{
+    background-color: rgba(248, 113, 113, 0.28);
+    border: 1px solid rgba(248, 113, 113, 0.55);
+    color: #fecaca;
+}}
+.hero-best-pip {{
+    background-color: rgba(251, 191, 36, 0.22);
+    border: 1px solid rgba(251, 191, 36, 0.72);
+    border-radius: 4px;
+    color: #fde68a;
+    font-size: 8.5px;
+    font-weight: 800;
+    padding: 1px 5px;
+}}
+.hero-armor-pip {{
+    background-color: rgba(148, 163, 184, 0.22);
+    border: 1px solid rgba(203, 213, 225, 0.40);
+    border-radius: 999px;
+    color: #e2e8f0;
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 0px 6px;
+    font-variant-numeric: tabular-nums;
+}}
+.hero-stat-primary {{
+    font-size: 13px;
+    font-weight: 800;
+    color: {text};
+    font-variant-numeric: tabular-nums;
+}}
+.hero-stat-lbl {{
+    font-size: 8.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: {muted};
+}}
+.hero-list-row {{
+    background-color: alpha(currentColor, 0.045);
+    border: 1px solid alpha(currentColor, 0.08);
+    border-radius: 9px;
+    padding: 5px 10px;
+    font-variant-numeric: tabular-nums;
+}}
 "#,
         panel_bg = panel_bg,
         popup_bg = popup_bg,

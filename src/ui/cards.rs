@@ -1,7 +1,8 @@
 use crate::art_cache::{ArtCache, ArtKind, ArtPriority};
 use crate::card_defs::{race_short, CardInfo};
+use crate::hero_stats::HeroStat;
 use crate::history::CompletedMatch;
-use crate::state::{LobbyPlayer, MinionSnapshot};
+use crate::state::{HeroChoice, LobbyPlayer, MinionSnapshot};
 use gtk4::gdk_pixbuf::{InterpType, Pixbuf};
 use gtk4::prelude::*;
 use gtk4::{Align, Box as GtkBox, Button, DrawingArea, GestureClick, Label, Orientation, Overlay};
@@ -504,6 +505,183 @@ pub fn render_match_final_board(container: &GtkBox, m: &CompletedMatch, art: &mu
 pub fn clear_children(container: &GtkBox) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
+    }
+}
+
+/// Compact overlay stat card displayed over each offered hero during Mulligan (Hero Select).
+pub fn make_hero_select_card(
+    choice: &HeroChoice,
+    stat: Option<&HeroStat>,
+    is_best: bool,
+    art_path: Option<&Path>,
+) -> GtkBox {
+    let card = GtkBox::new(Orientation::Vertical, 5);
+    card.add_css_class("hero-select-card");
+    if is_best {
+        card.add_css_class("hero-select-best");
+    }
+    card.set_size_request(192, -1);
+    card.set_hexpand(false);
+
+    // Top bar: Tier badge + BEST badge + Armor pill
+    let top_row = GtkBox::new(Orientation::Horizontal, 6);
+    if let Some(s) = stat {
+        let tier_lbl = Label::new(Some(s.tier.label()));
+        tier_lbl.add_css_class("hero-tier-badge");
+        tier_lbl.add_css_class(s.tier.css_class());
+        top_row.append(&tier_lbl);
+    } else {
+        let tier_lbl = Label::new(Some("?"));
+        tier_lbl.add_css_class("hero-tier-badge");
+        tier_lbl.add_css_class("hero-tier-c");
+        top_row.append(&tier_lbl);
+    }
+    if is_best {
+        let best = Label::new(Some("BEST"));
+        best.add_css_class("hero-best-pip");
+        top_row.append(&best);
+    }
+    let spacer = GtkBox::new(Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    top_row.append(&spacer);
+    if choice.armor > 0 {
+        let armor = Label::new(Some(&format!("🛡 {}", choice.armor)));
+        armor.add_css_class("hero-armor-pip");
+        top_row.append(&armor);
+    }
+    card.append(&top_row);
+
+    // Hero portrait + name
+    let name_row = GtkBox::new(Orientation::Horizontal, 7);
+    name_row.append(&make_cropped_art(
+        ArtKind::Portrait,
+        &choice.card_id,
+        art_path,
+        30,
+        30,
+        6.0,
+        "?",
+    ));
+    let name_lbl = Label::new(Some(&truncate(&choice.name, 18)));
+    name_lbl.add_css_class("hud-title");
+    name_lbl.set_halign(Align::Start);
+    name_lbl.set_hexpand(true);
+    name_row.append(&name_lbl);
+    card.append(&name_row);
+
+    if let Some(s) = stat {
+        card.set_tooltip_text(Some(&format!(
+            "{} — Tier {} | Avg {:.2} | Pick {:.1}% | Top4 {:.1}% | 1st {:.1}% ({} games)",
+            choice.name,
+            s.tier.label(),
+            s.avg_placement,
+            s.pick_rate_pct,
+            s.top4_pct,
+            s.win_pct,
+            s.data_points
+        )));
+        let metrics_row = GtkBox::new(Orientation::Horizontal, 10);
+        let pick_col = GtkBox::new(Orientation::Vertical, 0);
+        pick_col.set_hexpand(true);
+        let pick_hdr = Label::new(Some("PICK RATE"));
+        pick_hdr.add_css_class("hero-stat-lbl");
+        pick_hdr.set_halign(Align::Start);
+        let pick_val = Label::new(Some(&format!("{:.1}%", s.pick_rate_pct)));
+        pick_val.add_css_class("hero-stat-primary");
+        pick_val.set_halign(Align::Start);
+        pick_col.append(&pick_hdr);
+        pick_col.append(&pick_val);
+
+        let avg_col = GtkBox::new(Orientation::Vertical, 0);
+        let avg_hdr = Label::new(Some("AVG PLACE"));
+        avg_hdr.add_css_class("hero-stat-lbl");
+        avg_hdr.set_halign(Align::End);
+        let avg_val = Label::new(Some(&format!("{:.2}", s.avg_placement)));
+        avg_val.add_css_class("hero-stat-primary");
+        avg_val.set_halign(Align::End);
+        avg_col.append(&avg_hdr);
+        avg_col.append(&avg_val);
+
+        metrics_row.append(&pick_col);
+        metrics_row.append(&avg_col);
+        card.append(&metrics_row);
+
+        let sub = Label::new(Some(&format!(
+            "Top4 {:.0}%  ·  1st {:.0}%  ·  n={}",
+            s.top4_pct,
+            s.win_pct,
+            format_compact_count(s.data_points)
+        )));
+        sub.add_css_class("hud-muted");
+        sub.set_halign(Align::Start);
+        card.append(&sub);
+    } else {
+        let missing = Label::new(Some("No meta stats yet"));
+        missing.add_css_class("hud-muted");
+        missing.set_halign(Align::Start);
+        card.append(&missing);
+    }
+    card
+}
+
+/// Row widget for the Control Panel's Heroes tier list tab.
+pub fn make_hero_list_row(
+    card_id: &str,
+    name: &str,
+    stat: &HeroStat,
+    art_path: Option<&Path>,
+) -> GtkBox {
+    let row = GtkBox::new(Orientation::Horizontal, 10);
+    row.add_css_class("hero-list-row");
+
+    let tier = Label::new(Some(stat.tier.label()));
+    tier.add_css_class("hero-tier-badge");
+    tier.add_css_class(stat.tier.css_class());
+    tier.set_halign(Align::Center);
+    row.append(&tier);
+
+    row.append(&make_cropped_art(
+        ArtKind::Portrait,
+        card_id,
+        art_path,
+        32,
+        32,
+        6.0,
+        "?",
+    ));
+
+    let name_lbl = Label::new(Some(name));
+    name_lbl.add_css_class("hud-title");
+    name_lbl.set_hexpand(true);
+    name_lbl.set_halign(Align::Start);
+    row.append(&name_lbl);
+
+    let add_metric = |label: &str, value: String, width: i32| {
+        let col = GtkBox::new(Orientation::Vertical, 0);
+        col.set_size_request(width, -1);
+        let l = Label::new(Some(label));
+        l.add_css_class("hero-stat-lbl");
+        l.set_halign(Align::End);
+        let v = Label::new(Some(&value));
+        v.add_css_class("tabular-nums");
+        v.set_halign(Align::End);
+        col.append(&l);
+        col.append(&v);
+        row.append(&col);
+    };
+    add_metric("PICK", format!("{:.1}%", stat.pick_rate_pct), 58);
+    add_metric("AVG", format!("{:.2}", stat.avg_placement), 52);
+    add_metric("TOP4", format!("{:.1}%", stat.top4_pct), 58);
+    add_metric("1ST", format!("{:.1}%", stat.win_pct), 52);
+    add_metric("GAMES", format_compact_count(stat.data_points), 56);
+    row
+}
+
+fn format_compact_count(n: u64) -> String {
+    if n >= 1000 {
+        format!("{:.1}k", n as f64 / 1000.0)
+    } else {
+        n.to_string()
     }
 }
 

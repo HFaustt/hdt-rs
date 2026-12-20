@@ -43,6 +43,9 @@ pub struct OverlayHud {
     pub session_tribes_out_box: GtkBox,
     pub session_games_box: GtkBox,
     pub friendly_pill: Label,
+    pub hero_select_box: GtkBox,
+    pub hero_select_hdr_lbl: Label,
+    pub hero_select_cards_row: GtkBox,
     last_input_region: RefCell<Option<(bool, Vec<(i32, i32, i32, i32)>)>>,
 }
 
@@ -350,6 +353,25 @@ impl OverlayHud {
         friendly_pill.set_margin_start(12);
         hud_overlay.add_overlay(&friendly_pill);
 
+        // --- ZONE 5: HERO SELECT (Mulligan) Tier & Pick-Rate Strip ---
+        let hero_select_box = GtkBox::new(Orientation::Vertical, 6);
+        hero_select_box.set_halign(Align::Center);
+        hero_select_box.set_valign(Align::Start);
+        hero_select_box.set_margin_top(158);
+        hero_select_box.set_visible(false);
+
+        let hero_select_hdr_lbl = Label::new(Some("HERO SELECT"));
+        hero_select_hdr_lbl.add_css_class("hud-bar");
+        hero_select_hdr_lbl.add_css_class("tabular-nums");
+        hero_select_hdr_lbl.set_halign(Align::Center);
+
+        let hero_select_cards_row = GtkBox::new(Orientation::Horizontal, 16);
+        hero_select_cards_row.set_halign(Align::Center);
+
+        hero_select_box.append(&hero_select_hdr_lbl);
+        hero_select_box.append(&hero_select_cards_row);
+        hud_overlay.add_overlay(&hero_select_box);
+
         Self {
             win,
             odds_banner,
@@ -384,6 +406,9 @@ impl OverlayHud {
             session_tribes_out_box,
             session_games_box,
             friendly_pill,
+            hero_select_box,
+            hero_select_hdr_lbl,
+            hero_select_cards_row,
             last_input_region: RefCell::new(None),
         }
     }

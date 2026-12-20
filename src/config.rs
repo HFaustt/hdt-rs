@@ -74,6 +74,12 @@ fn default_col_w() -> f64 {
 fn default_col_h() -> f64 {
     DEFAULT_COL_H
 }
+fn default_hero_stats_mmr() -> u8 {
+    50
+}
+fn default_hero_select_y() -> f64 {
+    0.165
+}
 fn default_hs_dir() -> PathBuf {
     default_paths().0
 }
@@ -166,6 +172,14 @@ pub struct AppConfig {
     #[serde(default = "default_alert_secs")]
     pub timer_alert_seconds: u64,
 
+    // Hero Select (Mulligan) tier & pick-rate overlay
+    #[serde(default = "default_true")]
+    pub show_hero_select_overlay: bool,
+    #[serde(default = "default_hero_stats_mmr")]
+    pub hero_stats_mmr_percentile: u8,
+    #[serde(default = "default_hero_select_y")]
+    pub hero_select_y: f64,
+
     // Saved portrait hover column bounds (fraction of screen width/height)
     #[serde(default = "default_col_x")]
     pub portrait_col_x: f64,
@@ -216,6 +230,9 @@ impl Default for AppConfig {
             hide_timers: false,
             timer_alert: true,
             timer_alert_seconds: default_alert_secs(),
+            show_hero_select_overlay: true,
+            hero_stats_mmr_percentile: default_hero_stats_mmr(),
+            hero_select_y: default_hero_select_y(),
             portrait_col_x: DEFAULT_COL_X,
             portrait_col_y: DEFAULT_COL_Y,
             portrait_col_w: DEFAULT_COL_W,
@@ -386,6 +403,7 @@ impl AppConfig {
         self.portrait_col_y = DEFAULT_COL_Y;
         self.portrait_col_w = DEFAULT_COL_W;
         self.portrait_col_h = DEFAULT_COL_H;
+        self.hero_select_y = default_hero_select_y();
     }
 
     pub fn log_config_path(&self) -> PathBuf {

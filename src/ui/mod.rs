@@ -9,13 +9,16 @@ use crate::card_defs::{race_short, CardDb, CardInfo, ALL_EFFECT_FILTERS};
 use crate::config::{
     ensure_hearthstone_log_configs, logs_dir_size_bytes, AppConfig, OverlayTheme,
 };
+use crate::hero_stats::{mmr_percentile_from_index, HeroStat, HeroStatsDb};
 use crate::history::MatchHistory;
 use crate::simulator::CombatOdds;
-use crate::state::{BgPhase, CombatSimJob, GameTracker, LobbyPlayer, MinionSnapshot, UiSnapshot};
+use crate::state::{
+    BgPhase, CombatSimJob, GameTracker, HeroChoice, LobbyPlayer, MinionSnapshot, UiSnapshot,
+};
 use crate::tailer::LogTailer;
 use cards::{
-    clear_children, make_pool_card, make_tile_minion_row, render_hover_board_popup,
-    render_match_final_board, truncate,
+    clear_children, make_hero_list_row, make_hero_select_card, make_pool_card,
+    make_tile_minion_row, render_hover_board_popup, render_match_final_board, truncate,
 };
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -39,18 +42,22 @@ const APP_ID: &str = "dev.faust.hdt-rs";
 struct SharedAppState {
     config: AppConfig,
     db: CardDb,
+    hero_stats: HeroStatsDb,
     tracker: GameTracker,
     tailer: LogTailer,
     history: MatchHistory,
     art: ArtCache,
     last_snapshot: Rc<UiSnapshot>,
     preview_mode: bool,
+    preview_hero_select: bool,
     overlay_user_visible: bool,
     browser_expanded: bool,
     browser_tier: Option<u8>,
     browser_tribe: Option<String>,
     browser_effect: Option<String>,
     browser_search: String,
+    hero_search: String,
+    hero_sort_idx: u32,
     hover_timer: Option<glib::SourceId>,
     pending_hover_key: Option<String>,
     hovered_player_key: Option<String>,
@@ -73,12 +80,15 @@ struct SharedAppState {
     last_recap_sig: String,
     last_live_sig: String,
     last_hist_sig: String,
+    last_hero_select_sig: String,
+    last_heroes_tab_sig: String,
     css_provider: Option<CssProvider>,
     only_hs_flag: Arc<AtomicBool>,
 }
 
 enum BgResult {
     CardsRefreshed(Result<CardDb, String>),
+    HeroStatsRefreshed(Result<HeroStatsDb, String>),
 }
 
 enum BbMsg {
@@ -95,22 +105,27 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
         "Missing — using Rust fallback".to_string()
     };
 
+    let init_hero_stats = HeroStatsDb::load_cached(config.hero_stats_mmr_percentile).unwrap_or_default();
     let state = Rc::new(RefCell::new(SharedAppState {
         tailer: LogTailer::new(config.hearthstone_logs_dir.clone()),
         tracker: GameTracker::new(config.sim_iterations),
         css_provider: None,
+        hero_stats: init_hero_stats,
         config,
         db,
         history,
         art: ArtCache::new(),
         last_snapshot: Rc::new(UiSnapshot::default()),
         preview_mode: false,
+        preview_hero_select: false,
         overlay_user_visible: true,
         browser_expanded: false,
         browser_tier: None,
         browser_tribe: None,
         browser_effect: None,
         browser_search: String::new(),
+        hero_search: String::new(),
+        hero_sort_idx: 0,
         hover_timer: None,
         pending_hover_key: None,
         hovered_player_key: None,
@@ -132,6 +147,8 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
         last_recap_sig: String::new(),
         last_live_sig: String::new(),
         last_hist_sig: String::new(),
+        last_hero_select_sig: String::new(),
+        last_heroes_tab_sig: String::new(),
         only_hs_flag,
     }));
 
@@ -347,10 +364,44 @@ fn preview_snapshot() -> UiSnapshot {
                 ..Default::default()
             },
         ],
+        hero_choices: Vec::new(),
         active_log_session: "preview".into(),
         lines_parsed: 68719,
         status_message: "Preview active".into(),
     }
+}
+
+fn preview_hero_choices() -> Vec<HeroChoice> {
+    vec![
+        HeroChoice {
+            entity_id: 85,
+            card_id: "BG28_HERO_800".into(),
+            name: "Tae'thelan Bloodwatcher".into(),
+            armor: 18,
+            zone_pos: 1,
+        },
+        HeroChoice {
+            entity_id: 86,
+            card_id: "TB_BaconShop_HERO_23".into(),
+            name: "Shudderwock".into(),
+            armor: 10,
+            zone_pos: 2,
+        },
+        HeroChoice {
+            entity_id: 87,
+            card_id: "TB_BaconShop_HERO_70".into(),
+            name: "Mr. Bigglesworth".into(),
+            armor: 19,
+            zone_pos: 3,
+        },
+        HeroChoice {
+            entity_id: 88,
+            card_id: "TB_BaconShop_HERO_59".into(),
+            name: "Aranna Starseeker".into(),
+            armor: 16,
+            zone_pos: 4,
+        },
+    ]
 }
 
 fn format_diag_text(state: &SharedAppState, log_cfg_status: &str) -> String {
@@ -364,8 +415,18 @@ fn format_diag_text(state: &SharedAppState, log_cfg_status: &str) -> String {
             &state.db.build
         }
     );
+    let hero_info = if state.hero_stats.len() > 0 {
+        format!(
+            "{} heroes ({}, updated {})",
+            state.hero_stats.len(),
+            state.hero_stats.mmr_label(),
+            state.hero_stats.last_updated.chars().take(10).collect::<String>()
+        )
+    } else {
+        "loading…".into()
+    };
     format!(
-        "Cards: {cards_info}\nBob's Buddy engine: {}\nLog config: {log_cfg_status}\nLogs dir: {} ({:.1} MB)",
+        "Cards: {cards_info}\nHero stats: {hero_info}\nBob's Buddy engine: {}\nLog config: {log_cfg_status}\nLogs dir: {} ({:.1} MB)",
         state.bb_status,
         state.config.hearthstone_logs_dir.display(),
         logs_dir_size_bytes(&state.config.hearthstone_logs_dir) as f64 / (1024.0 * 1024.0),
@@ -635,7 +696,16 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     bind_bool!(panel.ct_cb, click_through);
     bind_bool!(panel.bob_combat_cb, show_bobs_buddy_during_combat);
     bind_bool!(panel.bob_shop_cb, show_bobs_buddy_during_shopping);
+    bind_bool!(panel.hero_select_cb, show_hero_select_overlay);
     bind_bool!(panel.hover_cb, interactive_lobby_hover);
+    {
+        let st = Rc::clone(&state);
+        panel.preview_hero_select_cb.connect_toggled(move |cb| {
+            let mut s = st.borrow_mut();
+            s.preview_hero_select = cb.is_active();
+            s.last_hero_select_sig.clear();
+        });
+    }
     bind_bool!(panel.tier_tribe_cb, show_leaderboard_tier_and_tribe);
     bind_bool!(panel.show_lobby_cb, show_lobby_in_overlay);
     bind_bool!(panel.browser_btn_cb, show_minion_browser_button);
@@ -756,30 +826,42 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     bind_cal!(panel.col_y_spin, portrait_col_y);
     bind_cal!(panel.col_w_spin, portrait_col_w);
     bind_cal!(panel.col_h_spin, portrait_col_h);
+    {
+        let st = Rc::clone(&state);
+        panel.hero_select_y_spin.connect_value_changed(move |sp| {
+            let mut s = st.borrow_mut();
+            s.config.hero_select_y = sp.value();
+            s.last_hero_select_sig.clear();
+            schedule_config_save(&st);
+        });
+    }
 
     {
         let st = Rc::clone(&state);
         let p_c = Rc::clone(&panel);
         let hud_c = Rc::clone(&hud);
         panel.reset_cal_btn.connect_clicked(move |_| {
-            let (x, y, w, h) = {
+            let (x, y, w, h, hy) = {
                 let mut s = st.borrow_mut();
                 s.config.reset_portrait_calibration();
                 s.last_lobby_sig.clear();
+                s.last_hero_select_sig.clear();
                 (
                     s.config.portrait_col_x,
                     s.config.portrait_col_y,
                     s.config.portrait_col_w,
                     s.config.portrait_col_h,
+                    s.config.hero_select_y,
                 )
             };
             p_c.col_x_spin.set_value(x);
             p_c.col_y_spin.set_value(y);
             p_c.col_w_spin.set_value(w);
             p_c.col_h_spin.set_value(h);
+            p_c.hero_select_y_spin.set_value(hy);
             hud_c.invalidate_input_region();
             p_c.action_status_lbl
-                .set_text("Portrait hitbox calibration reset to 16:10 defaults.");
+                .set_text("Calibration reset to 16:10 defaults.");
             schedule_config_save(&st);
         });
     }
@@ -888,6 +970,89 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 let _ = tx2.send(BgResult::CardsRefreshed(CardDb::refresh_from_network()));
             });
         });
+    }
+    {
+        let tx = bg_tx.clone();
+        let st = Rc::clone(&state);
+        let msg = panel.action_status_lbl.clone();
+        panel.fetch_heroes_btn.connect_clicked(move |_| {
+            let pct = st.borrow().config.hero_stats_mmr_percentile;
+            msg.set_text(&format!("Fetching BG hero tier stats (Top {pct}%)…"));
+            let tx2 = tx.clone();
+            thread::spawn(move || {
+                let _ = tx2.send(BgResult::HeroStatsRefreshed(HeroStatsDb::fetch_live(pct)));
+            });
+        });
+    }
+    // Wire Heroes tab search/sort + synced MMR dropdowns
+    {
+        let st = Rc::clone(&state);
+        panel.hero_search_entry.connect_changed(move |e| {
+            let mut s = st.borrow_mut();
+            s.hero_search = e.text().to_string();
+            s.last_heroes_tab_sig.clear();
+        });
+    }
+    {
+        let st = Rc::clone(&state);
+        panel.hero_sort_dd.connect_selected_notify(move |dd| {
+            let mut s = st.borrow_mut();
+            s.hero_sort_idx = dd.selected();
+            s.last_heroes_tab_sig.clear();
+        });
+    }
+    {
+        let wire_mmr = |source_dd: &gtk4::DropDown, mirror_dd: gtk4::DropDown| {
+            let st = Rc::clone(&state);
+            let tx = bg_tx.clone();
+            let msg = panel.action_status_lbl.clone();
+            source_dd.connect_selected_notify(move |dd| {
+                let idx = dd.selected();
+                let pct = mmr_percentile_from_index(idx);
+                if mirror_dd.selected() != idx {
+                    mirror_dd.set_selected(idx);
+                }
+                let changed = {
+                    let mut s = st.borrow_mut();
+                    if s.config.hero_stats_mmr_percentile == pct {
+                        false
+                    } else {
+                        s.config.hero_stats_mmr_percentile = pct;
+                        if let Some(cached) = HeroStatsDb::load_cached(pct) {
+                            s.hero_stats = cached;
+                        }
+                        s.last_hero_select_sig.clear();
+                        s.last_heroes_tab_sig.clear();
+                        true
+                    }
+                };
+                if changed {
+                    schedule_config_save(&st);
+                    msg.set_text(&format!("Fetching BG hero stats (Top {pct}%)…"));
+                    let tx2 = tx.clone();
+                    thread::spawn(move || {
+                        let _ = tx2.send(BgResult::HeroStatsRefreshed(
+                            HeroStatsDb::load_or_fetch_sync(pct),
+                        ));
+                    });
+                }
+            });
+        };
+        wire_mmr(&panel.hero_mmr_dd, panel.hero_mmr_settings_dd.clone());
+        wire_mmr(&panel.hero_mmr_settings_dd, panel.hero_mmr_dd.clone());
+    }
+    // Kick off non-blocking startup hero stats fetch if cache is missing or stale
+    {
+        let (need_fetch, pct) = {
+            let s = state.borrow();
+            (s.hero_stats.is_stale(), s.config.hero_stats_mmr_percentile)
+        };
+        if need_fetch {
+            let tx = bg_tx.clone();
+            thread::spawn(move || {
+                let _ = tx.send(BgResult::HeroStatsRefreshed(HeroStatsDb::fetch_live(pct)));
+            });
+        }
     }
 
     // --- Background Hyprland Workspace Watcher (never blocks GTK thread!) ---
@@ -1030,6 +1195,28 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                         .action_status_lbl
                         .set_text(&format!("Card refresh failed: {e}"));
                 }
+                BgResult::HeroStatsRefreshed(Ok(hdb)) => {
+                    let cur_pct = state.borrow().config.hero_stats_mmr_percentile;
+                    if hdb.mmr_percentile == cur_pct {
+                        panel.action_status_lbl.set_text(&format!(
+                            "Loaded {} hero stats ({})",
+                            hdb.len(),
+                            hdb.mmr_label()
+                        ));
+                        let mut s = state.borrow_mut();
+                        s.hero_stats = hdb;
+                        s.last_hero_select_sig.clear();
+                        s.last_heroes_tab_sig.clear();
+                    }
+                    panel
+                        .diag_lbl
+                        .set_text(&format_diag_text(&state.borrow(), &log_cfg_status_c));
+                }
+                BgResult::HeroStatsRefreshed(Err(e)) => {
+                    panel
+                        .action_status_lbl
+                        .set_text(&format!("Hero stats fetch failed: {e}"));
+                }
             }
         }
 
@@ -1040,6 +1227,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             s.last_popup_sig.clear();
             s.last_live_sig.clear();
             s.last_hist_sig.clear();
+            s.last_hero_select_sig.clear();
             if s.art_refresh_timer.is_none() {
                 let st_deb = Rc::clone(&state);
                 let id = glib::timeout_add_local_once(Duration::from_millis(250), move || {
@@ -1047,6 +1235,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     s.art_refresh_timer = None;
                     s.last_ov_browser_sig.clear();
                     s.last_panel_pool_sig.clear();
+                    s.last_heroes_tab_sig.clear();
                 });
                 s.art_refresh_timer = Some(id);
             }
@@ -1791,18 +1980,189 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             }
         }
 
+        // --- ZONE 5: Hero Select (Mulligan) Tier & Pick-Rate Strip ---
+        let (show_hs_cfg, preview_hs, hero_sel_y) = {
+            let s = state.borrow();
+            (
+                s.config.show_hero_select_overlay,
+                s.preview_hero_select,
+                s.config.hero_select_y,
+            )
+        };
+        let hs_choices: Vec<HeroChoice> = if preview_hs {
+            preview_hero_choices()
+        } else if hud_snap.phase == BgPhase::Mulligan {
+            hud_snap.hero_choices.clone()
+        } else {
+            Vec::new()
+        };
+        let show_hero_select = (preview_hs || show_hs_cfg) && !hs_choices.is_empty();
+        if hud.hero_select_box.is_visible() != show_hero_select {
+            hud.hero_select_box.set_visible(show_hero_select);
+        }
+        if show_hero_select {
+            let hs_sig = {
+                let s = state.borrow();
+                format!(
+                    "{}|{}|{:.3}|{}|{}|{}",
+                    preview_hs,
+                    hud_snap.is_duos,
+                    hero_sel_y,
+                    s.hero_stats.mmr_percentile,
+                    s.hero_stats.len(),
+                    hs_choices
+                        .iter()
+                        .map(|c| format!("{}:{}", c.card_id, c.armor))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                )
+            };
+            if hs_sig != state.borrow().last_hero_select_sig {
+                state.borrow_mut().last_hero_select_sig = hs_sig;
+                let top_y = if oh > 200.0 {
+                    (oh * hero_sel_y).round() as i32
+                } else {
+                    158
+                };
+                hud.hero_select_box.set_margin_top(top_y);
+
+                let (mmr_lbl, has_stats, best_idx) = {
+                    let s = state.borrow();
+                    let best = hs_choices
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, c)| {
+                            s.hero_stats.lookup(&c.card_id).map(|st| (i, st.avg_placement))
+                        })
+                        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+                        .map(|(i, _)| i);
+                    (s.hero_stats.mmr_label(), s.hero_stats.len() > 0, best)
+                };
+                let mode_note = if hud_snap.is_duos { " · Solo stats" } else { "" };
+                let hdr = if preview_hs {
+                    format!("HERO SELECT (PREVIEW) · {mmr_lbl}{mode_note}")
+                } else if has_stats {
+                    format!("HERO SELECT · {mmr_lbl}{mode_note}")
+                } else {
+                    "HERO SELECT · loading meta stats…".to_string()
+                };
+                hud.hero_select_hdr_lbl.set_text(&hdr);
+
+                clear_children(&hud.hero_select_cards_row);
+                let mut s = state.borrow_mut();
+                for (i, choice) in hs_choices.iter().enumerate() {
+                    let stat = s.hero_stats.lookup(&choice.card_id).cloned();
+                    let art_p = s.art.get_or_fetch_with_priority(
+                        ArtKind::Portrait,
+                        &choice.card_id,
+                        ArtPriority::High,
+                    );
+                    let card = make_hero_select_card(
+                        choice,
+                        stat.as_ref(),
+                        best_idx == Some(i),
+                        art_p.as_deref(),
+                    );
+                    hud.hero_select_cards_row.append(&card);
+                }
+            }
+        }
+
         // --- Cached Wayland Input Region ---
         if should_show_overlay {
             hud.update_input_region(
                 ct,
                 &[
-                    (&hud.portrait_col, hv),
+                    (&hud.portrait_col, hv && !show_hero_select),
                     (&hud.hover_popup, is_pinned_active && hud.hover_popup.is_visible()),
                     (&hud.top_right_bar, true),
                     (&hud.browser_card, show_ov_browser),
-                    (&hud.session_card, show_recap),
+                    (&hud.session_card, show_recap && !show_hero_select),
                 ],
             );
+        }
+
+        // --- Control Panel Heroes Tier List Tab ---
+        if panel_vis && active_tab == "heroes" {
+            let heroes_tab_sig = {
+                let s = state.borrow();
+                format!(
+                    "{}|{}|{}|{}|{}",
+                    s.hero_stats.mmr_percentile,
+                    s.hero_stats.len(),
+                    s.hero_stats.last_updated,
+                    s.hero_search,
+                    s.hero_sort_idx
+                )
+            };
+            if heroes_tab_sig != state.borrow().last_heroes_tab_sig {
+                state.borrow_mut().last_heroes_tab_sig = heroes_tab_sig;
+                let (summary_text, rows): (String, Vec<(String, String, HeroStat)>) = {
+                    let s = state.borrow();
+                    let q = s.hero_search.trim().to_ascii_lowercase();
+                    let mut list: Vec<(String, String, HeroStat)> = s
+                        .hero_stats
+                        .by_card_id
+                        .values()
+                        .map(|st| {
+                            let name = s.db.name_of(&st.card_id).to_string();
+                            (st.card_id.clone(), name, st.clone())
+                        })
+                        .filter(|(cid, name, _)| {
+                            q.is_empty()
+                                || name.to_ascii_lowercase().contains(&q)
+                                || cid.to_ascii_lowercase().contains(&q)
+                        })
+                        .collect();
+                    match s.hero_sort_idx {
+                        1 => list.sort_by(|a, b| {
+                            b.2.pick_rate_pct
+                                .partial_cmp(&a.2.pick_rate_pct)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        }),
+                        2 => list.sort_by(|a, b| {
+                            b.2.top4_pct
+                                .partial_cmp(&a.2.top4_pct)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        }),
+                        3 => list.sort_by(|a, b| {
+                            b.2.win_pct
+                                .partial_cmp(&a.2.win_pct)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        }),
+                        _ => list.sort_by(|a, b| {
+                            a.2.avg_placement
+                                .partial_cmp(&b.2.avg_placement)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        }),
+                    }
+                    let summary = if s.hero_stats.len() > 0 {
+                        format!(
+                            "{} of {} heroes  ·  {}  ·  updated {}  ·  source: Firestone/ZeroToHeroes",
+                            list.len(),
+                            s.hero_stats.len(),
+                            s.hero_stats.mmr_label(),
+                            s.hero_stats.last_updated.chars().take(10).collect::<String>()
+                        )
+                    } else {
+                        "Loading Battlegrounds hero meta stats…".into()
+                    };
+                    (summary, list)
+                };
+                panel.hero_stats_summary_lbl.set_text(&summary_text);
+                clear_children(&panel.hero_list_box);
+                let mut s = state.borrow_mut();
+                for (cid, name, stat) in rows {
+                    let art_p = s.art.get_or_fetch_with_priority(
+                        ArtKind::Portrait,
+                        &cid,
+                        ArtPriority::Bulk,
+                    );
+                    panel
+                        .hero_list_box
+                        .append(&make_hero_list_row(&cid, &name, &stat, art_p.as_deref()));
+                }
+            }
         }
 
         // --- Control Panel Live & History Tabs (only when visible & active!) ---

@@ -90,6 +90,15 @@ impl MinionSnapshot {
 }
 
 #[derive(Debug, Clone, Default)]
+pub struct HeroChoice {
+    pub entity_id: i32,
+    pub card_id: String,
+    pub name: String,
+    pub armor: i32,
+    pub zone_pos: i32,
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct LobbyPlayer {
     pub hero_entity_id: i32,
     pub card_id: String,
@@ -265,6 +274,7 @@ pub struct UiSnapshot {
     pub last_combat_odds: Option<CombatOdds>,
     pub last_opponent_seen_turn: Option<u32>,
     pub lobby: Vec<LobbyPlayer>,
+    pub hero_choices: Vec<HeroChoice>,
     pub available_tribes: Vec<String>,
     pub banned_tribes: Vec<String>,
     pub damage_cap: Option<i32>,
@@ -292,6 +302,7 @@ impl Default for UiSnapshot {
             last_combat_odds: None,
             last_opponent_seen_turn: None,
             lobby: Vec::new(),
+            hero_choices: Vec::new(),
             available_tribes: Vec::new(),
             banned_tribes: Vec::new(),
             damage_cap: None,
@@ -1271,6 +1282,34 @@ impl GameTracker {
             Vec::new()
         };
 
+        let hero_choices = if self.phase == BgPhase::Mulligan {
+            let mut choices: Vec<HeroChoice> = self
+                .entities
+                .values()
+                .filter(|e| {
+                    e.card_type == 3
+                        && e.zone == "HAND"
+                        && e.is_shop_hero()
+                        && self.local_player_id.map_or(true, |pid| e.controller == pid)
+                })
+                .map(|e| HeroChoice {
+                    entity_id: e.id,
+                    card_id: e.card_id.clone(),
+                    name: if !e.name.is_empty() {
+                        e.name.clone()
+                    } else {
+                        db.name_of(&e.card_id).to_string()
+                    },
+                    armor: e.armor.max(0),
+                    zone_pos: e.zone_pos,
+                })
+                .collect();
+            choices.sort_by_key(|c| (c.zone_pos, c.entity_id));
+            choices
+        } else {
+            Vec::new()
+        };
+
         UiSnapshot {
             scene_mode: self.scene_mode.clone(),
             is_battlegrounds: self.is_battlegrounds,
@@ -1291,6 +1330,7 @@ impl GameTracker {
             last_combat_odds: self.last_combat_odds.clone(),
             last_opponent_seen_turn: self.last_opponent_seen_turn,
             lobby: dedup,
+            hero_choices,
             available_tribes,
             banned_tribes,
             damage_cap: self.damage_cap,
@@ -1374,5 +1414,36 @@ mod tests {
             None,
         );
         assert_eq!(t.current_block_entity_id, None);
+    }
+
+    #[test]
+    fn mulligan_extracts_offered_heroes_with_armor_in_order() {
+        let db = CardDb::default();
+        let mut t = GameTracker::new(100);
+        t.phase = BgPhase::Mulligan;
+        t.local_player_id = Some(6);
+        let lines = [
+            "D 17:12:49 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=86 CardID=TB_BaconShop_HERO_23",
+            "D 17:12:49 GameState.DebugPrintPower() -     tag=CONTROLLER value=6",
+            "D 17:12:49 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+            "D 17:12:49 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+            "D 17:12:49 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=2",
+            "D 17:12:49 GameState.DebugPrintPower() -     tag=ARMOR value=10",
+            "D 17:12:49 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=85 CardID=BG28_HERO_800",
+            "D 17:12:49 GameState.DebugPrintPower() -     tag=CONTROLLER value=6",
+            "D 17:12:49 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+            "D 17:12:49 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+            "D 17:12:49 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=1",
+            "D 17:12:49 GameState.DebugPrintPower() -     tag=ARMOR value=18",
+        ];
+        for l in lines {
+            t.feed_power_line(l, &db, None);
+        }
+        let snap = t.snapshot(&db);
+        assert_eq!(snap.hero_choices.len(), 2);
+        assert_eq!(snap.hero_choices[0].card_id, "BG28_HERO_800");
+        assert_eq!(snap.hero_choices[0].armor, 18);
+        assert_eq!(snap.hero_choices[1].card_id, "TB_BaconShop_HERO_23");
+        assert_eq!(snap.hero_choices[1].armor, 10);
     }
 }
