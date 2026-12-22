@@ -726,6 +726,133 @@ window.overlay-win {{
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.62);
     font-family: "Inter", "JetBrains Mono", sans-serif;
 }}
+
+/* --- Meta Comps Tier List --- */
+.comp-list-row {{
+    background-color: alpha(currentColor, 0.045);
+    border: 1px solid alpha(currentColor, 0.09);
+    border-radius: 10px;
+    padding: 7px 10px;
+    font-variant-numeric: tabular-nums;
+    transition: border-color 120ms ease, background-color 120ms ease;
+}}
+.comp-list-row:hover {{
+    border-color: {accent};
+    background-color: {accent_hover};
+}}
+.comp-list-row-selected {{
+    border-color: {accent};
+    background-color: {accent_soft};
+}}
+.comp-ov-row {{
+    background-color: rgba(255, 255, 255, 0.045);
+    border: 1px solid {border};
+    border-radius: 9px;
+    padding: 6px 8px;
+    font-variant-numeric: tabular-nums;
+    transition: border-color 120ms ease, background-color 120ms ease;
+}}
+.comp-ov-row:hover {{
+    border-color: {accent};
+    background-color: {accent_hover};
+}}
+.comp-ov-row-selected {{
+    border-color: {accent};
+    background-color: {accent_soft};
+}}
+.comp-detail-card {{
+    background-color: alpha(currentColor, 0.04);
+    border: 1px solid alpha(currentColor, 0.10);
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-variant-numeric: tabular-nums;
+}}
+.comp-tribe-chip {{
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid {border};
+    border-radius: 999px;
+    color: {accent_text};
+    font-size: 8.5px;
+    font-weight: 700;
+    padding: 0px 6px;
+}}
+.comp-diff-easy {{
+    background-color: rgba(16, 185, 129, 0.20);
+    border: 1px solid rgba(52, 211, 153, 0.45);
+    border-radius: 999px;
+    color: #a7f3d0;
+    font-size: 8.5px;
+    font-weight: 700;
+    padding: 0px 6px;
+}}
+.comp-diff-medium {{
+    background-color: rgba(245, 158, 11, 0.20);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    border-radius: 999px;
+    color: #fde68a;
+    font-size: 8.5px;
+    font-weight: 700;
+    padding: 0px 6px;
+}}
+.comp-diff-hard {{
+    background-color: rgba(239, 68, 68, 0.20);
+    border: 1px solid rgba(248, 113, 113, 0.45);
+    border-radius: 999px;
+    color: #fecaca;
+    font-size: 8.5px;
+    font-weight: 700;
+    padding: 0px 6px;
+}}
+.comp-status-core {{
+    background-color: rgba(251, 191, 36, 0.22);
+    border: 1px solid rgba(251, 191, 36, 0.55);
+    border-radius: 4px;
+    color: #fde68a;
+    font-size: 8.5px;
+    font-weight: 800;
+    padding: 1px 6px;
+}}
+.comp-status-timewarp {{
+    background-color: rgba(168, 85, 247, 0.24);
+    border: 1px solid rgba(192, 132, 252, 0.58);
+    border-radius: 4px;
+    color: #e9d5ff;
+    font-size: 8.5px;
+    font-weight: 800;
+    padding: 1px 6px;
+}}
+.comp-status-addon {{
+    background-color: rgba(56, 189, 248, 0.18);
+    border: 1px solid rgba(125, 211, 252, 0.42);
+    border-radius: 4px;
+    color: #bae6fd;
+    font-size: 8.5px;
+    font-weight: 800;
+    padding: 1px 6px;
+}}
+.comp-status-cycle {{
+    background-color: rgba(148, 163, 184, 0.20);
+    border: 1px solid rgba(148, 163, 184, 0.40);
+    border-radius: 4px;
+    color: #cbd5e1;
+    font-size: 8.5px;
+    font-weight: 800;
+    padding: 1px 6px;
+}}
+.comp-tip-box {{
+    background-color: rgba(255, 255, 255, 0.045);
+    border: 1px solid {border};
+    border-left: 3px solid {accent};
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 10.5px;
+    color: {text};
+}}
+.comp-commit-lbl {{
+    font-size: 10px;
+    font-weight: 700;
+    color: {accent_text};
+}}
 "#,
         panel_bg = panel_bg,
         popup_bg = popup_bg,

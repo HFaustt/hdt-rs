@@ -1,6 +1,7 @@
 mod art_cache;
 mod bobs_buddy;
 mod card_defs;
+mod comp_stats;
 mod config;
 mod hero_stats;
 mod history;
@@ -28,6 +29,7 @@ fn main() {
                 println!("  hdt-rs --check-config     Verify paths, log.config, client.config, CardDefs");
                 println!("  hdt-rs --refresh-cards    Fetch latest cards.json from HearthstoneJSON");
                 println!("  hdt-rs --refresh-heroes   Fetch latest BG hero tier/pick-rate stats");
+                println!("  hdt-rs --refresh-comps    Fetch latest BG meta comps tier list");
                 println!("  hdt-rs --replay <file>    Offline replay of a Hearthstone Power.log");
                 return;
             }
@@ -71,6 +73,30 @@ fn main() {
                         hdb.last_updated
                     ),
                     Err(e) => eprintln!("HeroStats warning: {e}"),
+                }
+                match comp_stats::CompStatsDb::load_or_fetch_sync() {
+                    Ok(cdb) => println!(
+                        "CompStats loaded: {} comps ({} games, updated {})",
+                        cdb.len(),
+                        cdb.total_data_points,
+                        cdb.last_updated
+                    ),
+                    Err(e) => eprintln!("CompStats warning: {e}"),
+                }
+                return;
+            }
+            "--refresh-comps" => {
+                match comp_stats::CompStatsDb::fetch_live() {
+                    Ok(cdb) => println!(
+                        "Refreshed {} comps ({} games, updated {})",
+                        cdb.len(),
+                        cdb.total_data_points,
+                        cdb.last_updated
+                    ),
+                    Err(e) => {
+                        eprintln!("Failed to refresh comp stats: {e}");
+                        std::process::exit(1);
+                    }
                 }
                 return;
             }

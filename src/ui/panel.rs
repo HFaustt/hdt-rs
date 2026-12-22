@@ -43,6 +43,14 @@ pub struct ControlPanel {
     pub hero_mmr_dd: DropDown,
     pub hero_stats_summary_lbl: Label,
     pub hero_list_box: GtkBox,
+    // Comps tab
+    pub comp_search_entry: Entry,
+    pub comp_lobby_only_cb: CheckButton,
+    pub comp_sort_dd: DropDown,
+    pub comp_mmr_dd: DropDown,
+    pub comp_stats_summary_lbl: Label,
+    pub comp_list_box: GtkBox,
+    pub comp_detail_box: GtkBox,
     // Live tab
     pub live_status_lbl: Label,
     pub live_tribes_lbl: Label,
@@ -84,6 +92,7 @@ pub struct ControlPanel {
     pub rebuild_btn: Button,
     pub fetch_btn: Button,
     pub fetch_heroes_btn: Button,
+    pub fetch_comps_btn: Button,
     pub diag_lbl: Label,
     pub action_status_lbl: Label,
 }
@@ -215,7 +224,62 @@ impl ControlPanel {
         heroes_tab.append(&heroes_scroll);
         stack.add_titled(&heroes_tab, Some("heroes"), "Heroes");
 
-        // --- TAB 3: Live Match ---
+        // --- TAB 3: Meta Comps Tier List ---
+        let comps_tab = GtkBox::new(Orientation::Vertical, 8);
+        comps_tab.set_margin_top(6);
+        let comp_filter_row = GtkBox::new(Orientation::Horizontal, 6);
+        let comp_search_entry = Entry::new();
+        comp_search_entry.set_placeholder_text(Some("Search comp, tribe, or minion..."));
+        comp_search_entry.set_hexpand(true);
+        let comp_lobby_only_cb = CheckButton::with_label("Lobby only");
+        comp_lobby_only_cb.set_active(true);
+        comp_lobby_only_cb.set_tooltip_text(Some("When in a match, show only comps playable with active lobby tribes"));
+        let comp_sort_dd = DropDown::new(
+            Some(StringList::new(&[
+                "Sort: Tier / Avg Place",
+                "Sort: Top 4%",
+                "Sort: 1st Place%",
+                "Sort: Popularity",
+            ])),
+            None::<gtk4::Expression>,
+        );
+        let comp_mmr_dd = DropDown::new(
+            Some(StringList::new(&mmr_labels)),
+            None::<gtk4::Expression>,
+        );
+        comp_mmr_dd.set_selected(mmr_percentile_to_index(cfg.hero_stats_mmr_percentile));
+        comp_filter_row.append(&comp_search_entry);
+        comp_filter_row.append(&comp_lobby_only_cb);
+        comp_filter_row.append(&comp_sort_dd);
+        comp_filter_row.append(&comp_mmr_dd);
+        comps_tab.append(&comp_filter_row);
+
+        let comp_stats_summary_lbl = Label::new(Some("Loading Battlegrounds meta comps…"));
+        comp_stats_summary_lbl.add_css_class("hud-muted");
+        comp_stats_summary_lbl.set_halign(Align::Start);
+        comps_tab.append(&comp_stats_summary_lbl);
+
+        let comp_split = GtkBox::new(Orientation::Horizontal, 10);
+        comp_split.set_vexpand(true);
+
+        let comp_list_scroll = ScrolledWindow::new();
+        comp_list_scroll.set_size_request(332, -1);
+        comp_list_scroll.set_vexpand(true);
+        let comp_list_box = GtkBox::new(Orientation::Vertical, 5);
+        comp_list_scroll.set_child(Some(&comp_list_box));
+
+        let comp_detail_scroll = ScrolledWindow::new();
+        comp_detail_scroll.set_hexpand(true);
+        comp_detail_scroll.set_vexpand(true);
+        let comp_detail_box = GtkBox::new(Orientation::Vertical, 8);
+        comp_detail_scroll.set_child(Some(&comp_detail_box));
+
+        comp_split.append(&comp_list_scroll);
+        comp_split.append(&comp_detail_scroll);
+        comps_tab.append(&comp_split);
+        stack.add_titled(&comps_tab, Some("comps"), "Comps");
+
+        // --- TAB 4: Live Match ---
         let live_scroll = ScrolledWindow::new();
         live_scroll.set_vexpand(true);
         let live_box = GtkBox::new(Orientation::Vertical, 10);
@@ -394,10 +458,12 @@ impl ControlPanel {
         let rebuild_btn = Button::with_label("Reload Local XML");
         let fetch_btn = Button::with_label("Update Cards (HSJSON)");
         let fetch_heroes_btn = Button::with_label("Update Hero Stats");
+        let fetch_comps_btn = Button::with_label("Update Comps");
         btn_row.append(&fix_cfg_btn);
         btn_row.append(&rebuild_btn);
         btn_row.append(&fetch_btn);
         btn_row.append(&fetch_heroes_btn);
+        btn_row.append(&fetch_comps_btn);
 
         let diag_lbl = Label::new(Some(""));
         diag_lbl.add_css_class("hud-muted");
@@ -436,6 +502,13 @@ impl ControlPanel {
             hero_mmr_dd,
             hero_stats_summary_lbl,
             hero_list_box,
+            comp_search_entry,
+            comp_lobby_only_cb,
+            comp_sort_dd,
+            comp_mmr_dd,
+            comp_stats_summary_lbl,
+            comp_list_box,
+            comp_detail_box,
             live_status_lbl,
             live_tribes_lbl,
             live_lobby_box,
@@ -474,6 +547,7 @@ impl ControlPanel {
             rebuild_btn,
             fetch_btn,
             fetch_heroes_btn,
+            fetch_comps_btn,
             diag_lbl,
             action_status_lbl,
         }

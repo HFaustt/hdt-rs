@@ -6,6 +6,7 @@ mod theme;
 use crate::art_cache::{ArtCache, ArtKind, ArtPriority};
 use crate::bobs_buddy::BobsBuddyClient;
 use crate::card_defs::{race_short, BuffKind, CardDb, CardInfo, ALL_EFFECT_FILTERS};
+use crate::comp_stats::CompStatsDb;
 use crate::config::{
     ensure_hearthstone_log_configs, logs_dir_size_bytes, AppConfig, OverlayTheme,
 };
@@ -18,9 +19,9 @@ use crate::state::{
 };
 use crate::tailer::LogTailer;
 use cards::{
-    clear_children, make_hero_list_row, make_hero_select_card, make_pool_card,
-    make_tile_minion_row, render_buff_sources_popup, render_hover_board_popup,
-    render_match_final_board, truncate,
+    clear_children, make_comp_list_row, make_hero_list_row, make_hero_select_card,
+    make_overlay_comp_row, make_pool_card, make_tile_minion_row, render_buff_sources_popup,
+    render_comp_detail_pane, render_hover_board_popup, render_match_final_board, truncate,
 };
 use gtk4::glib;
 use gtk4::prelude::*;
@@ -41,10 +42,17 @@ use std::time::Duration;
 
 const APP_ID: &str = "dev.faust.hdt-rs";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DrawerMode {
+    Pool,
+    Comps,
+}
+
 struct SharedAppState {
     config: AppConfig,
     db: CardDb,
     hero_stats: HeroStatsDb,
+    comp_stats: CompStatsDb,
     tracker: GameTracker,
     tailer: LogTailer,
     history: MatchHistory,
@@ -54,12 +62,18 @@ struct SharedAppState {
     preview_hero_select: bool,
     overlay_user_visible: bool,
     browser_expanded: bool,
+    drawer_mode: DrawerMode,
     browser_tier: Option<u8>,
     browser_tribe: Option<String>,
     browser_effect: Option<String>,
     browser_search: String,
     hero_search: String,
     hero_sort_idx: u32,
+    comp_search: String,
+    comp_lobby_only: bool,
+    comp_sort_idx: u32,
+    selected_comp_id: Option<String>,
+    ov_selected_comp_id: Option<String>,
     hover_timer: Option<glib::SourceId>,
     pending_hover_key: Option<String>,
     hovered_player_key: Option<String>,
@@ -88,6 +102,8 @@ struct SharedAppState {
     last_hist_sig: String,
     last_hero_select_sig: String,
     last_heroes_tab_sig: String,
+    last_comps_tab_sig: String,
+    last_ov_comps_sig: String,
     last_buff_bar_sig: String,
     last_buff_popup_sig: String,
     css_provider: Option<CssProvider>,
@@ -97,6 +113,7 @@ struct SharedAppState {
 enum BgResult {
     CardsRefreshed(Result<CardDb, String>),
     HeroStatsRefreshed(Result<HeroStatsDb, String>),
+    CompStatsRefreshed(Result<CompStatsDb, String>),
 }
 
 enum BbMsg {
@@ -114,11 +131,13 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
     };
 
     let init_hero_stats = HeroStatsDb::load_cached(config.hero_stats_mmr_percentile).unwrap_or_default();
+    let init_comp_stats = CompStatsDb::load_cached().unwrap_or_default();
     let state = Rc::new(RefCell::new(SharedAppState {
         tailer: LogTailer::new(config.hearthstone_logs_dir.clone()),
         tracker: GameTracker::new(config.sim_iterations),
         css_provider: None,
         hero_stats: init_hero_stats,
+        comp_stats: init_comp_stats,
         config,
         db,
         history,
@@ -128,12 +147,18 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
         preview_hero_select: false,
         overlay_user_visible: true,
         browser_expanded: false,
+        drawer_mode: DrawerMode::Pool,
         browser_tier: None,
         browser_tribe: None,
         browser_effect: None,
         browser_search: String::new(),
         hero_search: String::new(),
         hero_sort_idx: 0,
+        comp_search: String::new(),
+        comp_lobby_only: true,
+        comp_sort_idx: 0,
+        selected_comp_id: None,
+        ov_selected_comp_id: None,
         hover_timer: None,
         pending_hover_key: None,
         hovered_player_key: None,
@@ -161,6 +186,8 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
         last_hist_sig: String::new(),
         last_hero_select_sig: String::new(),
         last_heroes_tab_sig: String::new(),
+        last_comps_tab_sig: String::new(),
+        last_ov_comps_sig: String::new(),
         last_buff_bar_sig: String::new(),
         last_buff_popup_sig: String::new(),
         only_hs_flag,
@@ -482,8 +509,17 @@ fn format_diag_text(state: &SharedAppState, log_cfg_status: &str) -> String {
     } else {
         "loading…".into()
     };
+    let comp_info = if state.comp_stats.len() > 0 {
+        format!(
+            "{} comps (updated {})",
+            state.comp_stats.len(),
+            state.comp_stats.last_updated.chars().take(10).collect::<String>()
+        )
+    } else {
+        "loading…".into()
+    };
     format!(
-        "Cards: {cards_info}\nHero stats: {hero_info}\nBob's Buddy engine: {}\nLog config: {log_cfg_status}\nLogs dir: {} ({:.1} MB)",
+        "Cards: {cards_info}\nHero stats: {hero_info}\nComp stats: {comp_info}\nBob's Buddy engine: {}\nLog config: {log_cfg_status}\nLogs dir: {} ({:.1} MB)",
         state.bb_status,
         state.config.hearthstone_logs_dir.display(),
         logs_dir_size_bytes(&state.config.hearthstone_logs_dir) as f64 / (1024.0 * 1024.0),
@@ -588,8 +624,38 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let st = Rc::clone(&state);
         hud.pool_chip_btn.connect_clicked(move |_| {
             let mut s = st.borrow_mut();
-            s.browser_expanded = !s.browser_expanded;
+            if s.browser_expanded && s.drawer_mode == DrawerMode::Pool {
+                s.browser_expanded = false;
+            } else {
+                s.browser_expanded = true;
+                s.drawer_mode = DrawerMode::Pool;
+            }
+            s.last_top_right_sig.clear();
             s.last_ov_browser_sig.clear();
+            s.last_ov_comps_sig.clear();
+        });
+    }
+    {
+        let st = Rc::clone(&state);
+        hud.comps_chip_btn.connect_clicked(move |_| {
+            let mut s = st.borrow_mut();
+            if s.browser_expanded && s.drawer_mode == DrawerMode::Comps {
+                s.browser_expanded = false;
+            } else {
+                s.browser_expanded = true;
+                s.drawer_mode = DrawerMode::Comps;
+            }
+            s.last_top_right_sig.clear();
+            s.last_ov_browser_sig.clear();
+            s.last_ov_comps_sig.clear();
+        });
+    }
+    {
+        let st = Rc::clone(&state);
+        hud.ov_comps_back_btn.connect_clicked(move |_| {
+            let mut s = st.borrow_mut();
+            s.ov_selected_comp_id = None;
+            s.last_ov_comps_sig.clear();
         });
     }
     {
@@ -597,7 +663,9 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         hud.browser_close_btn.connect_clicked(move |_| {
             let mut s = st.borrow_mut();
             s.browser_expanded = false;
+            s.last_top_right_sig.clear();
             s.last_ov_browser_sig.clear();
+            s.last_ov_comps_sig.clear();
         });
     }
     {
@@ -1095,6 +1163,42 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             });
         });
     }
+    {
+        let tx = bg_tx.clone();
+        let msg = panel.action_status_lbl.clone();
+        panel.fetch_comps_btn.connect_clicked(move |_| {
+            msg.set_text("Fetching BG meta comps tier list…");
+            let tx2 = tx.clone();
+            thread::spawn(move || {
+                let _ = tx2.send(BgResult::CompStatsRefreshed(CompStatsDb::fetch_live()));
+            });
+        });
+    }
+    // Wire Comps tab search, lobby-only toggle, and sort dropdown
+    {
+        let st = Rc::clone(&state);
+        panel.comp_search_entry.connect_changed(move |e| {
+            let mut s = st.borrow_mut();
+            s.comp_search = e.text().to_string();
+            s.last_comps_tab_sig.clear();
+        });
+    }
+    {
+        let st = Rc::clone(&state);
+        panel.comp_lobby_only_cb.connect_toggled(move |cb| {
+            let mut s = st.borrow_mut();
+            s.comp_lobby_only = cb.is_active();
+            s.last_comps_tab_sig.clear();
+        });
+    }
+    {
+        let st = Rc::clone(&state);
+        panel.comp_sort_dd.connect_selected_notify(move |dd| {
+            let mut s = st.borrow_mut();
+            s.comp_sort_idx = dd.selected();
+            s.last_comps_tab_sig.clear();
+        });
+    }
     // Wire Heroes tab search/sort + synced MMR dropdowns
     {
         let st = Rc::clone(&state);
@@ -1113,15 +1217,24 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         });
     }
     {
-        let wire_mmr = |source_dd: &gtk4::DropDown, mirror_dd: gtk4::DropDown| {
+        let mmr_group = vec![
+            panel.hero_mmr_dd.clone(),
+            panel.comp_mmr_dd.clone(),
+            panel.hero_mmr_settings_dd.clone(),
+        ];
+        for source_dd in &mmr_group {
             let st = Rc::clone(&state);
             let tx = bg_tx.clone();
             let msg = panel.action_status_lbl.clone();
+            let group_c = mmr_group.clone();
+            let src_ptr = source_dd.as_ptr();
             source_dd.connect_selected_notify(move |dd| {
                 let idx = dd.selected();
                 let pct = mmr_percentile_from_index(idx);
-                if mirror_dd.selected() != idx {
-                    mirror_dd.set_selected(idx);
+                for other in &group_c {
+                    if other.as_ptr() != src_ptr && other.selected() != idx {
+                        other.set_selected(idx);
+                    }
                 }
                 let changed = {
                     let mut s = st.borrow_mut();
@@ -1134,6 +1247,8 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                         }
                         s.last_hero_select_sig.clear();
                         s.last_heroes_tab_sig.clear();
+                        s.last_comps_tab_sig.clear();
+                        s.last_ov_comps_sig.clear();
                         true
                     }
                 };
@@ -1148,20 +1263,28 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     });
                 }
             });
-        };
-        wire_mmr(&panel.hero_mmr_dd, panel.hero_mmr_settings_dd.clone());
-        wire_mmr(&panel.hero_mmr_settings_dd, panel.hero_mmr_dd.clone());
+        }
     }
-    // Kick off non-blocking startup hero stats fetch if cache is missing or stale
+    // Kick off non-blocking startup hero & comp stats fetch if cache is missing or stale
     {
-        let (need_fetch, pct) = {
+        let (need_heroes, need_comps, pct) = {
             let s = state.borrow();
-            (s.hero_stats.is_stale(), s.config.hero_stats_mmr_percentile)
+            (
+                s.hero_stats.is_stale(),
+                s.comp_stats.is_stale(),
+                s.config.hero_stats_mmr_percentile,
+            )
         };
-        if need_fetch {
+        if need_heroes {
             let tx = bg_tx.clone();
             thread::spawn(move || {
                 let _ = tx.send(BgResult::HeroStatsRefreshed(HeroStatsDb::fetch_live(pct)));
+            });
+        }
+        if need_comps {
+            let tx = bg_tx.clone();
+            thread::spawn(move || {
+                let _ = tx.send(BgResult::CompStatsRefreshed(CompStatsDb::fetch_live()));
             });
         }
     }
@@ -1330,6 +1453,27 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                         .action_status_lbl
                         .set_text(&format!("Hero stats fetch failed: {e}"));
                 }
+                BgResult::CompStatsRefreshed(Ok(cdb)) => {
+                    panel.action_status_lbl.set_text(&format!(
+                        "Loaded {} meta comps ({} games)",
+                        cdb.len(),
+                        cdb.total_data_points
+                    ));
+                    {
+                        let mut s = state.borrow_mut();
+                        s.comp_stats = cdb;
+                        s.last_comps_tab_sig.clear();
+                        s.last_ov_comps_sig.clear();
+                    }
+                    panel
+                        .diag_lbl
+                        .set_text(&format_diag_text(&state.borrow(), &log_cfg_status_c));
+                }
+                BgResult::CompStatsRefreshed(Err(e)) => {
+                    panel
+                        .action_status_lbl
+                        .set_text(&format!("Meta comps fetch failed: {e}"));
+                }
             }
         }
 
@@ -1350,6 +1494,8 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     s.last_ov_browser_sig.clear();
                     s.last_panel_pool_sig.clear();
                     s.last_heroes_tab_sig.clear();
+                    s.last_comps_tab_sig.clear();
+                    s.last_ov_comps_sig.clear();
                 });
                 s.art_refresh_timer = Some(id);
             }
@@ -1578,14 +1724,16 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         }
 
         // --- ZONE 2: Top-Right Bar (dirty-checked, no spoilers & no timer!) ---
+        let drawer_mode = state.borrow().drawer_mode;
         let top_right_sig = format!(
-            "{}|{}|{:?}|{}|{}|{}",
+            "{}|{}|{:?}|{}|{}|{}|{:?}",
             hud_snap.is_battlegrounds,
             hud_snap.is_duos,
             display_phase,
             hud_snap.turn,
             show_browser_btn,
             browser_expanded,
+            drawer_mode,
         );
         if top_right_sig != state.borrow().last_top_right_sig {
             state.borrow_mut().last_top_right_sig = top_right_sig;
@@ -1604,12 +1752,20 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 _ => {}
             }
             hud.pool_chip_btn.set_visible(show_browser_btn);
-            if browser_expanded {
+            hud.comps_chip_btn.set_visible(show_browser_btn);
+            if browser_expanded && drawer_mode == DrawerMode::Pool {
                 hud.pool_chip_btn.add_css_class("hud-chip-active");
                 hud.pool_chip_btn.set_label("POOL ▴");
             } else {
                 hud.pool_chip_btn.remove_css_class("hud-chip-active");
                 hud.pool_chip_btn.set_label("POOL ▾");
+            }
+            if browser_expanded && drawer_mode == DrawerMode::Comps {
+                hud.comps_chip_btn.add_css_class("hud-chip-active");
+                hud.comps_chip_btn.set_label("COMPS ▴");
+            } else {
+                hud.comps_chip_btn.remove_css_class("hud-chip-active");
+                hud.comps_chip_btn.set_label("COMPS ▾");
             }
         }
 
@@ -1784,12 +1940,28 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             hud.hover_popup.set_visible(false);
         }
 
-        // --- ZONE 4: Contextual Single Right-Edge Drawer ---
-        let show_ov_browser = show_browser_btn && browser_expanded;
-        if hud.browser_card.is_visible() != show_ov_browser {
-            hud.browser_card.set_visible(show_ov_browser);
+        // --- ZONE 4: Contextual Single Right-Edge Drawer (Pool or Comps) ---
+        let show_ov_drawer = show_browser_btn && browser_expanded;
+        let show_ov_browser = show_ov_drawer && drawer_mode == DrawerMode::Pool;
+        let show_ov_comps = show_ov_drawer && drawer_mode == DrawerMode::Comps;
+        if hud.browser_card.is_visible() != show_ov_drawer {
+            hud.browser_card.set_visible(show_ov_drawer);
         }
-        let show_opp_drawer = !show_ov_browser
+        if hud.ov_pool_content.is_visible() != show_ov_browser {
+            hud.ov_pool_content.set_visible(show_ov_browser);
+        }
+        if hud.ov_comps_content.is_visible() != show_ov_comps {
+            hud.ov_comps_content.set_visible(show_ov_comps);
+        }
+        if show_ov_browser {
+            hud.browser_hdr_lbl.set_text("MINION POOL");
+            hud.browser_hint_lbl.set_text("click to pin");
+        } else if show_ov_comps {
+            hud.browser_hdr_lbl.set_text("META COMPS");
+            let pct = state.borrow().config.hero_stats_mmr_percentile;
+            hud.browser_hint_lbl.set_text(&format!("Top {pct}%"));
+        }
+        let show_opp_drawer = !show_ov_drawer
             && show_opp
             && (is_preview || !hud_snap.current_opponent_board.is_empty());
         if hud.opp_card.is_visible() != show_opp_drawer {
@@ -1988,6 +2160,95 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                         },
                     );
                     panel.pool_grid.insert(&w, -1);
+                }
+            }
+        }
+
+        // --- Overlay Comps Drawer View ---
+        if show_ov_comps {
+            let ov_comps_sig = {
+                let s = state.borrow();
+                format!(
+                    "{}|{}|{}|{:?}|{}",
+                    s.config.hero_stats_mmr_percentile,
+                    s.comp_stats.len(),
+                    s.comp_stats.last_updated,
+                    s.ov_selected_comp_id,
+                    hud_snap.available_tribes.join(",")
+                )
+            };
+            if ov_comps_sig != state.borrow().last_ov_comps_sig {
+                state.borrow_mut().last_ov_comps_sig = ov_comps_sig;
+                let active_set: HashSet<String> =
+                    hud_snap.available_tribes.iter().cloned().collect();
+                let (pct, sel_id) = {
+                    let s = state.borrow();
+                    (
+                        s.config.hero_stats_mmr_percentile,
+                        s.ov_selected_comp_id.clone(),
+                    )
+                };
+                let mut s = state.borrow_mut();
+                let SharedAppState {
+                    comp_stats,
+                    db,
+                    art,
+                    ..
+                } = &mut *s;
+                let ranked = comp_stats.ranked_for_mmr(pct);
+                let visible: Vec<_> = ranked
+                    .into_iter()
+                    .filter(|v| v.entry.is_playable_in_lobby(&active_set))
+                    .collect();
+
+                if let Some(ref sid) = sel_id {
+                    if let Some(view) = visible.iter().find(|v| &v.entry.comp_id == sid) {
+                        hud.ov_comps_list_box.set_visible(false);
+                        hud.ov_comps_detail_box.set_visible(true);
+                        hud.ov_comps_back_btn.set_visible(true);
+                        hud.ov_comps_hdr_lbl.set_text("");
+                        clear_children(&hud.ov_comps_detail_box);
+                        render_comp_detail_pane(
+                            &hud.ov_comps_detail_box,
+                            view,
+                            db,
+                            art,
+                            120,
+                            156,
+                            2,
+                        );
+                    } else {
+                        s.ov_selected_comp_id = None;
+                        s.last_ov_comps_sig.clear();
+                    }
+                } else {
+                    hud.ov_comps_back_btn.set_visible(false);
+                    hud.ov_comps_detail_box.set_visible(false);
+                    hud.ov_comps_list_box.set_visible(true);
+                    let hdr = if comp_stats.len() == 0 {
+                        "Loading meta comps…".to_string()
+                    } else if active_set.is_empty() {
+                        format!("{} comps · all tribes", visible.len())
+                    } else {
+                        format!("{} playable in this lobby", visible.len())
+                    };
+                    hud.ov_comps_hdr_lbl.set_text(&hdr);
+                    clear_children(&hud.ov_comps_list_box);
+                    for view in &visible {
+                        let cid = view.entry.comp_id.clone();
+                        let st_c = Rc::clone(&state);
+                        let row = make_overlay_comp_row(
+                            view,
+                            false,
+                            move || {
+                                let mut s = st_c.borrow_mut();
+                                s.ov_selected_comp_id = Some(cid.clone());
+                                s.last_ov_comps_sig.clear();
+                            },
+                            art,
+                        );
+                        hud.ov_comps_list_box.append(&row);
+                    }
                 }
             }
         }
@@ -2426,7 +2687,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     (&hud.buff_bar, show_buff_bar),
                     (&hud.buff_popup, show_buff_bar && hud.buff_popup.is_visible()),
                     (&hud.top_right_bar, true),
-                    (&hud.browser_card, show_ov_browser),
+                    (&hud.browser_card, show_ov_drawer),
                     (&hud.session_card, show_recap && !show_hero_select),
                 ],
             );
@@ -2511,6 +2772,152 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     panel
                         .hero_list_box
                         .append(&make_hero_list_row(&cid, &name, &stat, art_p.as_deref()));
+                }
+            }
+        }
+
+        // --- Control Panel Meta Comps Tier List Tab ---
+        if panel_vis && active_tab == "comps" {
+            let comps_tab_sig = {
+                let s = state.borrow();
+                format!(
+                    "{}|{}|{}|{}|{}|{}|{:?}|{}",
+                    s.config.hero_stats_mmr_percentile,
+                    s.comp_stats.len(),
+                    s.comp_stats.last_updated,
+                    s.comp_search,
+                    s.comp_lobby_only,
+                    s.comp_sort_idx,
+                    s.selected_comp_id,
+                    hud_snap.available_tribes.join(",")
+                )
+            };
+            if comps_tab_sig != state.borrow().last_comps_tab_sig {
+                state.borrow_mut().last_comps_tab_sig = comps_tab_sig;
+                let active_set: HashSet<String> =
+                    hud_snap.available_tribes.iter().cloned().collect();
+                let mut s = state.borrow_mut();
+                let SharedAppState {
+                    comp_stats,
+                    db,
+                    art,
+                    config,
+                    comp_search,
+                    comp_lobby_only,
+                    comp_sort_idx,
+                    selected_comp_id,
+                    ..
+                } = &mut *s;
+                let pct = config.hero_stats_mmr_percentile;
+                let q = comp_search.trim().to_ascii_lowercase();
+                let mut views: Vec<_> = comp_stats
+                    .ranked_for_mmr(pct)
+                    .into_iter()
+                    .filter(|v| !*comp_lobby_only || v.entry.is_playable_in_lobby(&active_set))
+                    .filter(|v| {
+                        if q.is_empty() {
+                            return true;
+                        }
+                        if v.entry.display_name.to_ascii_lowercase().contains(&q)
+                            || v.entry.comp_id.to_ascii_lowercase().contains(&q)
+                            || v.entry
+                                .required_tribes
+                                .iter()
+                                .any(|t| t.to_ascii_lowercase().contains(&q))
+                        {
+                            return true;
+                        }
+                        v.entry
+                            .strategy
+                            .as_ref()
+                            .map(|st| {
+                                st.cards
+                                    .iter()
+                                    .any(|c| c.name.to_ascii_lowercase().contains(&q))
+                            })
+                            .unwrap_or(false)
+                    })
+                    .collect();
+
+                match *comp_sort_idx {
+                    1 => views.sort_by(|a, b| {
+                        b.stat
+                            .top4_pct
+                            .partial_cmp(&a.stat.top4_pct)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    }),
+                    2 => views.sort_by(|a, b| {
+                        b.stat
+                            .win_pct
+                            .partial_cmp(&a.stat.win_pct)
+                            .unwrap_or(std::cmp::Ordering::Equal)
+                    }),
+                    3 => views.sort_by(|a, b| b.stat.data_points.cmp(&a.stat.data_points)),
+                    _ => {} // already sorted best → worst avg_placement
+                }
+
+                // Auto-select top visible comp when nothing valid is selected
+                let active_id = selected_comp_id
+                    .as_deref()
+                    .filter(|id| views.iter().any(|v| v.entry.comp_id == *id))
+                    .map(|id| id.to_string())
+                    .or_else(|| views.first().map(|v| v.entry.comp_id.clone()));
+                *selected_comp_id = active_id.clone();
+
+                let lobby_note = if *comp_lobby_only && !active_set.is_empty() {
+                    " · lobby tribes"
+                } else {
+                    ""
+                };
+                let summary = if comp_stats.len() > 0 {
+                    format!(
+                        "{} of {} comps{lobby_note}  ·  Top {pct}% MMR  ·  updated {}  ·  source: Firestone/ZeroToHeroes",
+                        views.len(),
+                        comp_stats.len(),
+                        comp_stats.last_updated.chars().take(10).collect::<String>()
+                    )
+                } else {
+                    "Loading Battlegrounds meta comps…".into()
+                };
+                panel.comp_stats_summary_lbl.set_text(&summary);
+
+                clear_children(&panel.comp_list_box);
+                for view in &views {
+                    let cid = view.entry.comp_id.clone();
+                    let is_sel = active_id.as_deref() == Some(cid.as_str());
+                    let st_c = Rc::clone(&state);
+                    let row = make_comp_list_row(
+                        view,
+                        is_sel,
+                        move || {
+                            let mut s = st_c.borrow_mut();
+                            s.selected_comp_id = Some(cid.clone());
+                            s.last_comps_tab_sig.clear();
+                        },
+                        art,
+                    );
+                    panel.comp_list_box.append(&row);
+                }
+                if views.is_empty() && comp_stats.len() > 0 {
+                    let lbl = Label::new(Some("No comps match your current filter."));
+                    lbl.add_css_class("hud-muted");
+                    lbl.set_xalign(0.0);
+                    panel.comp_list_box.append(&lbl);
+                }
+
+                clear_children(&panel.comp_detail_box);
+                if let Some(ref aid) = active_id {
+                    if let Some(sel_view) = views.iter().find(|v| &v.entry.comp_id == aid) {
+                        render_comp_detail_pane(
+                            &panel.comp_detail_box,
+                            sel_view,
+                            db,
+                            art,
+                            116,
+                            154,
+                            4,
+                        );
+                    }
                 }
             }
         }

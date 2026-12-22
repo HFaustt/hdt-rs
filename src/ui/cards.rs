@@ -1,5 +1,6 @@
 use crate::art_cache::{ArtCache, ArtKind, ArtPriority};
-use crate::card_defs::{race_short, BuffKind, CardInfo};
+use crate::card_defs::{race_short, BuffKind, CardDb, CardInfo};
+use crate::comp_stats::{CompCard, CompCardStatus, CompView};
 use crate::hero_stats::HeroStat;
 use crate::history::CompletedMatch;
 use crate::state::{BgBuffStats, HeroChoice, LobbyPlayer, MinionSnapshot};
@@ -808,4 +809,356 @@ pub fn truncate(s: &str, max_chars: usize) -> String {
         out.push('…');
         out
     }
+}
+
+fn diff_css_class(diff: &str) -> &'static str {
+    match diff.trim().to_ascii_lowercase().as_str() {
+        "easy" => "comp-diff-easy",
+        "hard" => "comp-diff-hard",
+        _ => "comp-diff-medium",
+    }
+}
+
+fn make_fallback_comp_card(card: &CompCard, art_path: Option<&Path>, width: i32, height: i32) -> GtkBox {
+    let box_w = GtkBox::new(Orientation::Vertical, 3);
+    box_w.add_css_class("hs-card");
+    box_w.set_size_request(width, height);
+    box_w.set_hexpand(false);
+    box_w.set_vexpand(false);
+    box_w.set_tooltip_text(Some(&card.name));
+
+    let art_w = width - 10;
+    let art_h = (height as f64 * 0.56).round() as i32;
+    box_w.append(&make_cropped_art(
+        ArtKind::Portrait,
+        &card.card_id,
+        art_path,
+        art_w,
+        art_h,
+        6.0,
+        "?",
+    ));
+    let name = Label::new(Some(&truncate(&card.name, 16)));
+    name.add_css_class("hs-card-name");
+    name.set_wrap(true);
+    name.set_max_width_chars(14);
+    name.set_lines(2);
+    name.set_valign(Align::Center);
+    name.set_vexpand(true);
+    box_w.append(&name);
+    box_w
+}
+
+/// Master-list row for the Control Panel's Meta Comps tab.
+pub fn make_comp_list_row(
+    view: &CompView<'_>,
+    selected: bool,
+    on_select: impl Fn() + 'static,
+    art: &mut ArtCache,
+) -> GtkBox {
+    let row = GtkBox::new(Orientation::Vertical, 4);
+    row.add_css_class("comp-list-row");
+    if selected {
+        row.add_css_class("comp-list-row-selected");
+    }
+
+    let top = GtkBox::new(Orientation::Horizontal, 7);
+    let tier = Label::new(Some(view.tier.label()));
+    tier.add_css_class("hero-tier-badge");
+    tier.add_css_class(view.tier.css_class());
+    tier.set_halign(Align::Center);
+    top.append(&tier);
+
+    let name_col = GtkBox::new(Orientation::Vertical, 2);
+    name_col.set_hexpand(true);
+    let name_lbl = Label::new(Some(&view.entry.display_name));
+    name_lbl.add_css_class("hud-title");
+    name_lbl.set_halign(Align::Start);
+    name_lbl.set_ellipsize(gtk4::pango::EllipsizeMode::End);
+    name_col.append(&name_lbl);
+
+    let badge_row = GtkBox::new(Orientation::Horizontal, 4);
+    if view.entry.required_tribes.is_empty() {
+        let chip = Label::new(Some("Neutral"));
+        chip.add_css_class("comp-tribe-chip");
+        badge_row.append(&chip);
+    } else {
+        for tr in &view.entry.required_tribes {
+            let chip = Label::new(Some(tr));
+            chip.add_css_class("comp-tribe-chip");
+            badge_row.append(&chip);
+        }
+    }
+    if let Some(diff) = view.entry.difficulty() {
+        let d = Label::new(Some(diff));
+        d.add_css_class(diff_css_class(diff));
+        badge_row.append(&d);
+    }
+    name_col.append(&badge_row);
+    top.append(&name_col);
+
+    let avg_col = GtkBox::new(Orientation::Vertical, 0);
+    let avg_lbl = Label::new(Some("AVG"));
+    avg_lbl.add_css_class("hero-stat-lbl");
+    avg_lbl.set_halign(Align::End);
+    let avg_val = Label::new(Some(&format!("{:.2}", view.stat.avg_placement)));
+    avg_val.add_css_class("hero-stat-primary");
+    avg_val.set_halign(Align::End);
+    avg_col.append(&avg_lbl);
+    avg_col.append(&avg_val);
+    top.append(&avg_col);
+    row.append(&top);
+
+    let bot = GtkBox::new(Orientation::Horizontal, 8);
+    let core_strip = GtkBox::new(Orientation::Horizontal, 3);
+    core_strip.set_hexpand(true);
+    for c in view.entry.core_cards().into_iter().take(4) {
+        let p = art.get_or_fetch_with_priority(ArtKind::Portrait, &c.card_id, ArtPriority::Bulk);
+        let img = make_cropped_art(ArtKind::Portrait, &c.card_id, p.as_deref(), 22, 22, 4.0, "?");
+        img.set_tooltip_text(Some(&c.name));
+        core_strip.append(&img);
+    }
+    bot.append(&core_strip);
+
+    let meta = Label::new(Some(&format!(
+        "Top4 {:.0}% · 1st {:.0}% · n={}",
+        view.stat.top4_pct,
+        view.stat.win_pct,
+        format_compact_count(view.stat.data_points)
+    )));
+    meta.add_css_class("hud-muted");
+    meta.add_css_class("tabular-nums");
+    meta.set_halign(Align::End);
+    bot.append(&meta);
+    row.append(&bot);
+
+    let click = GestureClick::new();
+    click.connect_released(move |_, _, _, _| on_select());
+    row.add_controller(click);
+    row
+}
+
+/// Renders the full detail pane for a selected Meta Comp (stats, tips, Core / Timewarped / Addon / Cycle cards).
+pub fn render_comp_detail_pane(
+    container: &GtkBox,
+    view: &CompView<'_>,
+    db: &CardDb,
+    art: &mut ArtCache,
+    card_w: i32,
+    card_h: i32,
+    max_per_line: u32,
+) {
+    let e = view.entry;
+    let card_shell = GtkBox::new(Orientation::Vertical, 10);
+    card_shell.add_css_class("comp-detail-card");
+
+    // Header
+    let hdr = GtkBox::new(Orientation::Horizontal, 8);
+    let tier = Label::new(Some(view.tier.label()));
+    tier.add_css_class("hero-tier-badge");
+    tier.add_css_class(view.tier.css_class());
+    hdr.append(&tier);
+
+    let title_col = GtkBox::new(Orientation::Vertical, 2);
+    title_col.set_hexpand(true);
+    let title = Label::new(Some(&e.display_name));
+    title.add_css_class("hud-title");
+    title.set_halign(Align::Start);
+    title.set_wrap(true);
+    title_col.append(&title);
+
+    let tags_row = GtkBox::new(Orientation::Horizontal, 5);
+    if e.required_tribes.is_empty() {
+        let ch = Label::new(Some("Neutral (any lobby)"));
+        ch.add_css_class("comp-tribe-chip");
+        tags_row.append(&ch);
+    } else {
+        for tr in &e.required_tribes {
+            let ch = Label::new(Some(tr));
+            ch.add_css_class("comp-tribe-chip");
+            tags_row.append(&ch);
+        }
+    }
+    if let Some(diff) = e.difficulty() {
+        let d = Label::new(Some(&format!("Diff: {diff}")));
+        d.add_css_class(diff_css_class(diff));
+        tags_row.append(&d);
+    }
+    if let Some(pwr) = e.power_level() {
+        let p = Label::new(Some(&format!("Power: {pwr}")));
+        p.add_css_class("comp-tribe-chip");
+        tags_row.append(&p);
+    }
+    title_col.append(&tags_row);
+    hdr.append(&title_col);
+    card_shell.append(&hdr);
+
+    // Metrics strip
+    let metrics = GtkBox::new(Orientation::Horizontal, 14);
+    let add_m = |lbl: &str, val: String| {
+        let col = GtkBox::new(Orientation::Vertical, 0);
+        let l = Label::new(Some(lbl));
+        l.add_css_class("hero-stat-lbl");
+        l.set_halign(Align::Start);
+        let v = Label::new(Some(&val));
+        v.add_css_class("hero-stat-primary");
+        v.set_halign(Align::Start);
+        col.append(&l);
+        col.append(&v);
+        metrics.append(&col);
+    };
+    add_m("AVG PLACE", format!("{:.2}", view.stat.avg_placement));
+    add_m("TOP 4", format!("{:.1}%", view.stat.top4_pct));
+    add_m("1ST PLACE", format!("{:.1}%", view.stat.win_pct));
+    add_m("GAMES", format_compact_count(view.stat.data_points));
+    card_shell.append(&metrics);
+
+    let Some(ref strat) = e.strategy else {
+        let note = Label::new(Some(
+            "Stats tracked from live matches. No curated card guide published for this archetype yet.",
+        ));
+        note.add_css_class("hud-muted");
+        note.set_wrap(true);
+        note.set_halign(Align::Start);
+        card_shell.append(&note);
+        container.append(&card_shell);
+        return;
+    };
+
+    // Strategy tips & When to commit
+    for tip in strat.tips.iter().take(2) {
+        let tbox = GtkBox::new(Orientation::Vertical, 3);
+        tbox.add_css_class("comp-tip-box");
+        if !tip.when_to_commit.is_empty() {
+            let commit = Label::new(Some(&format!("When to commit: {}", tip.when_to_commit)));
+            commit.add_css_class("comp-commit-lbl");
+            commit.set_wrap(true);
+            commit.set_xalign(0.0);
+            tbox.append(&commit);
+        }
+        let body = Label::new(Some(&tip.tip));
+        body.set_wrap(true);
+        body.set_xalign(0.0);
+        tbox.append(&body);
+        if !tip.author.is_empty() {
+            let meta = Label::new(Some(&format!(
+                "— {} ({})",
+                tip.author,
+                if tip.date.is_empty() { "guide" } else { &tip.date }
+            )));
+            meta.add_css_class("hud-muted");
+            meta.set_xalign(1.0);
+            tbox.append(&meta);
+        }
+        card_shell.append(&tbox);
+    }
+
+    // Visual minion card sections grouped by status
+    for (section_label, statuses) in [
+        ("CORE MINIONS", &[CompCardStatus::Core, CompCardStatus::Recommended][..]),
+        ("TIMEWARPED", &[CompCardStatus::Timewarp][..]),
+        ("ADDON / FLEX", &[CompCardStatus::Addon][..]),
+        ("CYCLE / ECONOMY", &[CompCardStatus::Cycle][..]),
+    ] {
+        let group: Vec<&CompCard> = strat
+            .cards
+            .iter()
+            .filter(|c| statuses.contains(&c.status))
+            .collect();
+        if group.is_empty() {
+            continue;
+        }
+        let sec_hdr = GtkBox::new(Orientation::Horizontal, 6);
+        let badge = Label::new(Some(section_label));
+        badge.add_css_class(statuses[0].css_class());
+        let cnt = Label::new(Some(&format!("({})", group.len())));
+        cnt.add_css_class("hud-muted");
+        sec_hdr.append(&badge);
+        sec_hdr.append(&cnt);
+        card_shell.append(&sec_hdr);
+
+        let flow = FlowBox::new();
+        flow.set_max_children_per_line(max_per_line);
+        flow.set_min_children_per_line(group.len().min(max_per_line as usize).max(1) as u32);
+        flow.set_column_spacing(6);
+        flow.set_row_spacing(6);
+        flow.set_selection_mode(SelectionMode::None);
+        flow.set_homogeneous(true);
+
+        for cc in group {
+            let art_p =
+                art.get_or_fetch_with_priority(ArtKind::Portrait, &cc.card_id, ArtPriority::High);
+            let widget = if let Some(info) = db.get(&cc.card_id) {
+                make_pool_card(info, art_p.as_deref(), false, card_w, card_h, |_| false)
+            } else {
+                make_fallback_comp_card(cc, art_p.as_deref(), card_w, card_h)
+            };
+            flow.insert(&widget, -1);
+        }
+        card_shell.append(&flow);
+    }
+
+    container.append(&card_shell);
+}
+
+/// Compact clickable row for the in-game overlay `COMPS` drawer view.
+pub fn make_overlay_comp_row(
+    view: &CompView<'_>,
+    selected: bool,
+    on_toggle: impl Fn() + 'static,
+    art: &mut ArtCache,
+) -> GtkBox {
+    let row = GtkBox::new(Orientation::Vertical, 4);
+    row.add_css_class("comp-ov-row");
+    if selected {
+        row.add_css_class("comp-ov-row-selected");
+    }
+
+    let top = GtkBox::new(Orientation::Horizontal, 6);
+    let tier = Label::new(Some(view.tier.label()));
+    tier.add_css_class("hero-tier-badge");
+    tier.add_css_class(view.tier.css_class());
+    top.append(&tier);
+
+    let title_col = GtkBox::new(Orientation::Vertical, 1);
+    title_col.set_hexpand(true);
+    let name = Label::new(Some(&truncate(&view.entry.display_name, 22)));
+    name.add_css_class("hud-title");
+    name.set_halign(Align::Start);
+    let sub_txt = format!(
+        "Avg {:.2} · T4 {:.0}% · 1st {:.0}%",
+        view.stat.avg_placement, view.stat.top4_pct, view.stat.win_pct
+    );
+    let sub = Label::new(Some(&sub_txt));
+    sub.add_css_class("hud-muted");
+    sub.add_css_class("tabular-nums");
+    sub.set_halign(Align::Start);
+    title_col.append(&name);
+    title_col.append(&sub);
+    top.append(&title_col);
+
+    if let Some(tr) = view.entry.required_tribes.first() {
+        let ch = Label::new(Some(race_short(tr)));
+        ch.add_css_class("comp-tribe-chip");
+        ch.set_valign(Align::Start);
+        top.append(&ch);
+    }
+    row.append(&top);
+
+    let core = view.entry.core_cards();
+    if !core.is_empty() {
+        let strip = GtkBox::new(Orientation::Horizontal, 4);
+        for c in core.into_iter().take(5) {
+            let p = art.get_or_fetch_with_priority(ArtKind::Portrait, &c.card_id, ArtPriority::High);
+            let img = make_cropped_art(ArtKind::Portrait, &c.card_id, p.as_deref(), 28, 28, 5.0, "?");
+            img.set_tooltip_text(Some(&c.name));
+            strip.append(&img);
+        }
+        row.append(&strip);
+    }
+
+    let click = GestureClick::new();
+    click.connect_released(move |_, _, _, _| on_toggle());
+    row.add_controller(click);
+    row
 }

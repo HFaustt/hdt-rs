@@ -30,17 +30,26 @@ pub struct OverlayHud {
     pub turn_lbl: Label,
     pub phase_lbl: Label,
     pub pool_chip_btn: Button,
+    pub comps_chip_btn: Button,
     pub gear_chip: Button,
     pub portrait_col: GtkBox,
     pub hover_popup: GtkBox,
     pub browser_card: GtkBox,
+    pub browser_hdr_lbl: Label,
+    pub browser_hint_lbl: Label,
     pub browser_close_btn: Button,
+    pub ov_pool_content: GtkBox,
     pub ov_tribes_box: GtkBox,
     pub ov_tier_buttons: Vec<(Option<u8>, Button)>,
     pub ov_effect_btn: Button,
     pub ov_effect_revealer: Revealer,
     pub ov_effect_buttons: Vec<(Option<String>, Button)>,
     pub ov_browser_grid: FlowBox,
+    pub ov_comps_content: GtkBox,
+    pub ov_comps_hdr_lbl: Label,
+    pub ov_comps_back_btn: Button,
+    pub ov_comps_list_box: GtkBox,
+    pub ov_comps_detail_box: GtkBox,
     pub opp_card: GtkBox,
     pub opp_hdr_lbl: Label,
     pub opp_board_box: GtkBox,
@@ -210,6 +219,12 @@ impl OverlayHud {
         pool_chip_btn.set_can_focus(false);
         pool_chip_btn.set_tooltip_text(Some("Toggle Battlegrounds Minion Pool drawer"));
 
+        let comps_chip_btn = Button::with_label("COMPS ▾");
+        comps_chip_btn.add_css_class("hud-chip-btn");
+        comps_chip_btn.set_focus_on_click(false);
+        comps_chip_btn.set_can_focus(false);
+        comps_chip_btn.set_tooltip_text(Some("Toggle live Meta Comps tier list for this lobby"));
+
         let gear_chip = Button::with_label("⚙");
         gear_chip.add_css_class("hud-chip-btn");
         gear_chip.set_focus_on_click(false);
@@ -219,6 +234,7 @@ impl OverlayHud {
         top_right_bar.append(&turn_lbl);
         top_right_bar.append(&phase_lbl);
         top_right_bar.append(&pool_chip_btn);
+        top_right_bar.append(&comps_chip_btn);
         top_right_bar.append(&gear_chip);
         hud_overlay.add_overlay(&top_right_bar);
 
@@ -254,21 +270,24 @@ impl OverlayHud {
         browser_card.set_visible(false);
 
         let ov_browser_hdr_row = GtkBox::new(Orientation::Horizontal, 6);
-        let ov_browser_hdr = Label::new(Some("MINION POOL"));
-        ov_browser_hdr.add_css_class("section-hdr");
-        ov_browser_hdr.set_hexpand(true);
-        ov_browser_hdr.set_halign(Align::Start);
-        let ov_browser_hint = Label::new(Some("click to pin"));
-        ov_browser_hint.add_css_class("hud-muted");
+        let browser_hdr_lbl = Label::new(Some("MINION POOL"));
+        browser_hdr_lbl.add_css_class("section-hdr");
+        browser_hdr_lbl.set_hexpand(true);
+        browser_hdr_lbl.set_halign(Align::Start);
+        let browser_hint_lbl = Label::new(Some("click to pin"));
+        browser_hint_lbl.add_css_class("hud-muted");
         let browser_close_btn = Button::with_label("×");
         browser_close_btn.add_css_class("hud-close-btn");
         browser_close_btn.set_focus_on_click(false);
         browser_close_btn.set_can_focus(false);
-        browser_close_btn.set_tooltip_text(Some("Close pool drawer"));
-        ov_browser_hdr_row.append(&ov_browser_hdr);
-        ov_browser_hdr_row.append(&ov_browser_hint);
+        browser_close_btn.set_tooltip_text(Some("Close drawer"));
+        ov_browser_hdr_row.append(&browser_hdr_lbl);
+        ov_browser_hdr_row.append(&browser_hint_lbl);
         ov_browser_hdr_row.append(&browser_close_btn);
         browser_card.append(&ov_browser_hdr_row);
+
+        let ov_pool_content = GtkBox::new(Orientation::Vertical, 6);
+        ov_pool_content.set_vexpand(true);
 
         // Interactive tribe chips (populated dynamically from active lobby tribes)
         let ov_tribes_scroll = ScrolledWindow::new();
@@ -276,7 +295,7 @@ impl OverlayHud {
         ov_tribes_scroll.set_vexpand(false);
         let ov_tribes_box = GtkBox::new(Orientation::Horizontal, 3);
         ov_tribes_scroll.set_child(Some(&ov_tribes_box));
-        browser_card.append(&ov_tribes_scroll);
+        ov_pool_content.append(&ov_tribes_scroll);
 
         // Tier filter pills (All, T1..T7 — T7 shown when enabled)
         let ov_tier_row = GtkBox::new(Orientation::Horizontal, 3);
@@ -305,7 +324,7 @@ impl OverlayHud {
             ov_tier_row.append(&b);
             ov_tier_buttons.push((t, b));
         }
-        browser_card.append(&ov_tier_row);
+        ov_pool_content.append(&ov_tier_row);
 
         // In-surface effect select dropdown (smooth vertical Revealer menu — zero Wayland xdg_popup quirks!)
         let ov_effect_btn = Button::with_label("Effect: All Effects ▾");
@@ -314,7 +333,7 @@ impl OverlayHud {
         ov_effect_btn.set_can_focus(false);
         ov_effect_btn.set_hexpand(true);
         ov_effect_btn.set_tooltip_text(Some("Filter minions by keyword or effect"));
-        browser_card.append(&ov_effect_btn);
+        ov_pool_content.append(&ov_effect_btn);
 
         let ov_effect_revealer = Revealer::new();
         ov_effect_revealer.set_transition_type(RevealerTransitionType::SlideDown);
@@ -350,7 +369,7 @@ impl OverlayHud {
             ov_effect_buttons.push((key, b));
         }
         ov_effect_revealer.set_child(Some(&ov_effect_menu));
-        browser_card.append(&ov_effect_revealer);
+        ov_pool_content.append(&ov_effect_revealer);
 
         {
             let rev = ov_effect_revealer.clone();
@@ -376,7 +395,40 @@ impl OverlayHud {
         ov_browser_grid.set_selection_mode(SelectionMode::None);
         ov_browser_grid.set_homogeneous(true);
         ov_browser_scroll.set_child(Some(&ov_browser_grid));
-        browser_card.append(&ov_browser_scroll);
+        ov_pool_content.append(&ov_browser_scroll);
+        browser_card.append(&ov_pool_content);
+
+        // Comps drawer view (shares browser_card so zero extra clutter!)
+        let ov_comps_content = GtkBox::new(Orientation::Vertical, 6);
+        ov_comps_content.set_vexpand(true);
+        ov_comps_content.set_visible(false);
+
+        let ov_comps_sub_row = GtkBox::new(Orientation::Horizontal, 6);
+        let ov_comps_back_btn = Button::with_label("← Comps");
+        ov_comps_back_btn.add_css_class("filter-chip");
+        ov_comps_back_btn.set_focus_on_click(false);
+        ov_comps_back_btn.set_can_focus(false);
+        ov_comps_back_btn.set_visible(false);
+        let ov_comps_hdr_lbl = Label::new(Some("Loading meta comps…"));
+        ov_comps_hdr_lbl.add_css_class("hud-muted");
+        ov_comps_hdr_lbl.set_halign(Align::Start);
+        ov_comps_hdr_lbl.set_hexpand(true);
+        ov_comps_sub_row.append(&ov_comps_back_btn);
+        ov_comps_sub_row.append(&ov_comps_hdr_lbl);
+        ov_comps_content.append(&ov_comps_sub_row);
+
+        let ov_comps_scroll = ScrolledWindow::new();
+        ov_comps_scroll.set_vexpand(true);
+        let ov_comps_inner = GtkBox::new(Orientation::Vertical, 5);
+        let ov_comps_list_box = GtkBox::new(Orientation::Vertical, 5);
+        let ov_comps_detail_box = GtkBox::new(Orientation::Vertical, 6);
+        ov_comps_detail_box.set_visible(false);
+        ov_comps_inner.append(&ov_comps_list_box);
+        ov_comps_inner.append(&ov_comps_detail_box);
+        ov_comps_scroll.set_child(Some(&ov_comps_inner));
+        ov_comps_content.append(&ov_comps_scroll);
+        browser_card.append(&ov_comps_content);
+
         hud_overlay.add_overlay(&browser_card);
 
         // --- Compact Opponent Last-Seen Board (when Pool drawer is closed) ---
@@ -521,17 +573,26 @@ impl OverlayHud {
             turn_lbl,
             phase_lbl,
             pool_chip_btn,
+            comps_chip_btn,
             gear_chip,
             portrait_col,
             hover_popup,
             browser_card,
+            browser_hdr_lbl,
+            browser_hint_lbl,
             browser_close_btn,
+            ov_pool_content,
             ov_tribes_box,
             ov_tier_buttons,
             ov_effect_btn,
             ov_effect_revealer,
             ov_effect_buttons,
             ov_browser_grid,
+            ov_comps_content,
+            ov_comps_hdr_lbl,
+            ov_comps_back_btn,
+            ov_comps_list_box,
+            ov_comps_detail_box,
             opp_card,
             opp_hdr_lbl,
             opp_board_box,
