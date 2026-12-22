@@ -402,7 +402,9 @@ fn preview_snapshot() -> UiSnapshot {
             spell_buff_atk: 2,
             spell_buff_hp: 3,
             spells_played: 7,
-            extra_gold_next_turn: 4,
+            extra_gold_next_turn: 2,
+            max_gold_bonus: 4,
+            current_max_gold: 14,
             free_refreshes: 1,
             blood_gem_atk: 1,
             blood_gem_hp: 2,
@@ -2244,11 +2246,13 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         if show_buff_bar {
             let b = &hud_snap.buffs;
             let bar_sig = format!(
-                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}",
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}",
                 b.spell_buff_atk,
                 b.spell_buff_hp,
                 b.spells_played,
                 b.extra_gold_next_turn,
+                b.max_gold_bonus,
+                b.current_max_gold,
                 b.free_refreshes,
                 b.blood_gem_atk,
                 b.blood_gem_hp,
@@ -2274,9 +2278,14 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     hud.spell_pill.remove_css_class("buff-pill-active");
                 }
 
-                hud.gold_pill
-                    .set_text(&format!("● +{}g", b.extra_gold_next_turn));
-                if b.extra_gold_next_turn > 0 {
+                let gold_txt = match (b.max_gold_bonus, b.extra_gold_next_turn) {
+                    (m, n) if m > 0 && n > 0 => format!("● +{m}+{n}g"),
+                    (m, _) if m > 0 => format!("● +{m}g"),
+                    (_, n) if n > 0 => format!("● +{n}g"),
+                    _ => "● +0g".to_string(),
+                };
+                hud.gold_pill.set_text(&gold_txt);
+                if b.max_gold_bonus > 0 || b.extra_gold_next_turn > 0 {
                     hud.gold_pill.add_css_class("buff-pill-gold");
                 } else {
                     hud.gold_pill.remove_css_class("buff-pill-gold");
@@ -2324,13 +2333,15 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             if let Some(kind) = active_buff_kind {
                 let b = &hud_snap.buffs;
                 let popup_sig = format!(
-                    "{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     kind,
                     is_buff_pinned,
                     b.spell_buff_atk,
                     b.spell_buff_hp,
                     b.spells_played,
                     b.extra_gold_next_turn,
+                    b.max_gold_bonus,
+                    b.current_max_gold,
                     b.blood_gem_atk,
                     b.blood_gem_hp,
                     b.undead_atk_buff,

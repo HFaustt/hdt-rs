@@ -7,7 +7,7 @@ use gtk4::gdk_pixbuf::{InterpType, Pixbuf};
 use gtk4::prelude::*;
 use gtk4::{
     Align, Box as GtkBox, Button, DrawingArea, FlowBox, GestureClick, Label, Orientation, Overlay,
-    SelectionMode,
+    PolicyType, ScrolledWindow, SelectionMode,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -706,7 +706,12 @@ pub fn render_buff_sources_popup(
 
     let value_str = match kind {
         BuffKind::SpellPower => format!("+{}/+{}", buffs.spell_buff_atk, buffs.spell_buff_hp),
-        BuffKind::ExtraGold => format!("+{} next turn", buffs.extra_gold_next_turn),
+        BuffKind::ExtraGold => match (buffs.max_gold_bonus, buffs.extra_gold_next_turn) {
+            (m, n) if m > 0 && n > 0 => format!("+{m} max, +{n} next"),
+            (m, _) if m > 0 => format!("+{m} max ({} total)", buffs.current_max_gold),
+            (_, n) if n > 0 => format!("+{n} next turn"),
+            _ => "+0".into(),
+        },
         BuffKind::BloodGem => format!("+{}/+{}", 1 + buffs.blood_gem_atk, 1 + buffs.blood_gem_hp),
         BuffKind::UndeadAttack => format!("+{} Attack", buffs.undead_atk_buff),
     };
@@ -772,6 +777,12 @@ pub fn render_buff_sources_popup(
         return;
     }
 
+    let scroll = ScrolledWindow::new();
+    scroll.set_policy(PolicyType::Never, PolicyType::Automatic);
+    scroll.set_propagate_natural_height(true);
+    scroll.set_propagate_natural_width(true);
+    scroll.set_max_content_height(356);
+
     let grid = FlowBox::new();
     grid.set_max_children_per_line(4);
     grid.set_min_children_per_line(minions.len().min(4) as u32);
@@ -779,12 +790,13 @@ pub fn render_buff_sources_popup(
     grid.set_row_spacing(6);
     grid.set_selection_mode(SelectionMode::None);
     grid.set_homogeneous(true);
-    for c in minions.iter().take(12) {
+    for c in minions.iter().take(24) {
         let art_p = art.get_or_fetch_with_priority(ArtKind::Portrait, &c.id, ArtPriority::High);
         let card = make_pool_card(c, art_p.as_deref(), false, 118, 158, |_| false);
         grid.insert(&card, -1);
     }
-    container.append(&grid);
+    scroll.set_child(Some(&grid));
+    container.append(&scroll);
 }
 
 pub fn truncate(s: &str, max_chars: usize) -> String {

@@ -95,6 +95,8 @@ pub struct BgBuffStats {
     pub spell_buff_hp: i32,
     pub spells_played: u32,
     pub extra_gold_next_turn: i32,
+    pub max_gold_bonus: i32,
+    pub current_max_gold: i32,
     pub free_refreshes: i32,
     pub blood_gem_atk: i32,
     pub blood_gem_hp: i32,
@@ -180,6 +182,8 @@ pub struct Entity {
     pub spell_buff_hp: i32,
     pub spells_played: u32,
     pub extra_gold_next_turn: i32,
+    pub resources: i32,
+    pub alt_tavern_in_progress: bool,
     pub free_refreshes: i32,
     pub blood_gem_atk: i32,
     pub blood_gem_hp: i32,
@@ -726,6 +730,8 @@ impl GameTracker {
         }
 
         // Update entity fields first
+        let in_alt_tavern = tag == "RESOURCES"
+            && self.entities.values().any(|e| e.alt_tavern_in_progress);
         let ent_card_type;
         {
             let ent = self.entities.entry(eid).or_default();
@@ -782,6 +788,14 @@ impl GameTracker {
                 "TAVERN_SPELL_HEALTH_INCREASE" => ent.spell_buff_hp = num.max(0),
                 "NUM_SPELLS_PLAYED_THIS_GAME" => ent.spells_played = num.max(0) as u32,
                 "BACON_PLAYER_EXTRA_GOLD_NEXT_TURN" => ent.extra_gold_next_turn = num.max(0),
+                "BACON_ALT_TAVERN_IN_PROGRESS" => ent.alt_tavern_in_progress = num != 0,
+                "RESOURCES" => {
+                    // Timewarped Tavern temporarily sets RESOURCES to 0 then 2 (Timewarped coins).
+                    // Ignore those transient overrides so the real gold cap stays rock solid.
+                    if !in_alt_tavern && num >= 3 {
+                        ent.resources = num;
+                    }
+                }
                 "BACON_FREE_REFRESH_COUNT" => ent.free_refreshes = num.max(0),
                 "BACON_BLOODGEMBUFFATKVALUE" => ent.blood_gem_atk = num.max(0),
                 "BACON_BLOODGEMBUFFHEALTHVALUE" => ent.blood_gem_hp = num.max(0),
@@ -1360,18 +1374,33 @@ impl GameTracker {
             .map(|e| e.script_data_num_1.max(0))
             .unwrap_or(0);
 
+        let base_gold = if self.turn > 0 {
+            ((self.turn as i32) + 2).min(10)
+        } else {
+            0
+        };
         let buffs = self
             .local_player_entity_id
             .and_then(|id| self.entities.get(&id))
-            .map(|e| BgBuffStats {
-                spell_buff_atk: e.spell_buff_atk,
-                spell_buff_hp: e.spell_buff_hp,
-                spells_played: e.spells_played,
-                extra_gold_next_turn: e.extra_gold_next_turn,
-                free_refreshes: e.free_refreshes,
-                blood_gem_atk: e.blood_gem_atk,
-                blood_gem_hp: e.blood_gem_hp,
-                undead_atk_buff,
+            .map(|e| {
+                let current_max_gold = e.resources;
+                let max_gold_bonus = if base_gold > 0 && current_max_gold > base_gold {
+                    current_max_gold - base_gold
+                } else {
+                    0
+                };
+                BgBuffStats {
+                    spell_buff_atk: e.spell_buff_atk,
+                    spell_buff_hp: e.spell_buff_hp,
+                    spells_played: e.spells_played,
+                    extra_gold_next_turn: e.extra_gold_next_turn,
+                    max_gold_bonus,
+                    current_max_gold,
+                    free_refreshes: e.free_refreshes,
+                    blood_gem_atk: e.blood_gem_atk,
+                    blood_gem_hp: e.blood_gem_hp,
+                    undead_atk_buff,
+                }
             })
             .unwrap_or_else(|| BgBuffStats {
                 undead_atk_buff,
@@ -1521,10 +1550,14 @@ mod tests {
         let db = CardDb::default();
         let mut t = GameTracker::new(100);
         t.local_player_entity_id = Some(6);
+        t.turn = 10;
         let lines = [
             "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=TAVERN_SPELL_ATTACK_INCREASE value=2",
             "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=TAVERN_SPELL_HEALTH_INCREASE value=3",
             "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=NUM_SPELLS_PLAYED_THIS_GAME value=7",
+            "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=RESOURCES value=18",
+            "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=RESOURCES value=0",
+            "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=RESOURCES value=2",
             "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=BACON_PLAYER_EXTRA_GOLD_NEXT_TURN value=4",
             "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=BACON_FREE_REFRESH_COUNT value=2",
             "D 17:21:39 GameState.DebugPrintPower() - TAG_CHANGE Entity=6 tag=BACON_BLOODGEMBUFFATKVALUE value=1",
@@ -1537,6 +1570,8 @@ mod tests {
         assert_eq!(b.spell_buff_atk, 2);
         assert_eq!(b.spell_buff_hp, 3);
         assert_eq!(b.spells_played, 7);
+        assert_eq!(b.current_max_gold, 18);
+        assert_eq!(b.max_gold_bonus, 8);
         assert_eq!(b.extra_gold_next_turn, 4);
         assert_eq!(b.free_refreshes, 2);
         assert_eq!(b.blood_gem_atk, 1);

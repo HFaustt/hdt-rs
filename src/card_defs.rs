@@ -398,7 +398,9 @@ impl CardDb {
             .by_id
             .values()
             .filter(|c| {
-                if !c.is_bacon_pool_minion || c.is_golden {
+                let is_timewarped = c.card_type == 4
+                    && c.name.to_ascii_lowercase().starts_with("timewarped ");
+                if !(c.is_bacon_pool_minion || is_timewarped) || c.is_golden {
                     return false;
                 }
                 if !include_t7 && c.tech_level >= 7 {
@@ -420,7 +422,7 @@ impl CardDb {
                 match kind {
                     BuffKind::SpellPower => {
                         lower.contains("tavern spell")
-                            && (lower.contains("extra") || lower.contains("give an extra"))
+                            && (lower.contains("give an extra") || lower.contains("extra +"))
                             && !lower.contains("elementals in the tavern")
                     }
                     BuffKind::ExtraGold => {
@@ -437,13 +439,16 @@ impl CardDb {
                             && (lower.contains("extra") || lower.contains("additional"))
                     }
                     BuffKind::UndeadAttack => {
-                        lower.contains("undead")
-                            && lower.contains("attack this game")
+                        lower.contains("undead") && lower.contains("attack this game")
                     }
                 }
             })
             .collect();
-        out.sort_by(|a, b| a.tech_level.cmp(&b.tech_level).then_with(|| a.name.cmp(&b.name)));
+        // Sort regular pool minions first, then Timewarped Tavern minions
+        out.sort_by_key(|a| {
+            let tw = a.name.to_ascii_lowercase().starts_with("timewarped ");
+            (tw, a.tech_level, a.name.clone())
+        });
         out
     }
 
