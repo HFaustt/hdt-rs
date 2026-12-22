@@ -29,7 +29,6 @@ pub struct OverlayHud {
     pub top_right_bar: GtkBox,
     pub turn_lbl: Label,
     pub phase_lbl: Label,
-    pub timer_lbl: Label,
     pub pool_chip_btn: Button,
     pub gear_chip: Button,
     pub portrait_col: GtkBox,
@@ -204,8 +203,6 @@ impl OverlayHud {
         turn_lbl.add_css_class("tabular-nums");
         let phase_lbl = Label::new(Some("Menu"));
         phase_lbl.add_css_class("phase-pill");
-        let timer_lbl = Label::new(Some("0:00"));
-        timer_lbl.add_css_class("hud-timer");
 
         let pool_chip_btn = Button::with_label("POOL ▾");
         pool_chip_btn.add_css_class("hud-chip-btn");
@@ -221,7 +218,6 @@ impl OverlayHud {
 
         top_right_bar.append(&turn_lbl);
         top_right_bar.append(&phase_lbl);
-        top_right_bar.append(&timer_lbl);
         top_right_bar.append(&pool_chip_btn);
         top_right_bar.append(&gear_chip);
         hud_overlay.add_overlay(&top_right_bar);
@@ -524,7 +520,6 @@ impl OverlayHud {
             top_right_bar,
             turn_lbl,
             phase_lbl,
-            timer_lbl,
             pool_chip_btn,
             gear_chip,
             portrait_col,

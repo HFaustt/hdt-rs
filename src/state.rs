@@ -296,6 +296,7 @@ pub struct UiSnapshot {
     pub is_battlegrounds: bool,
     pub is_duos: bool,
     pub phase: BgPhase,
+    #[allow(dead_code)]
     pub phase_elapsed_secs: u64,
     pub turn: u32,
     pub local_hero_name: String,

@@ -833,8 +833,6 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     bind_bool!(panel.show_opp_cb, show_opponent_board_hud);
     bind_bool!(panel.show_friendly_cb, show_friendly_board_hud);
     bind_bool!(panel.show_buff_tracker_cb, show_buff_tracker);
-    bind_bool!(panel.hide_timers_cb, hide_timers);
-    bind_bool!(panel.timer_alert_cb, timer_alert);
 
     {
         let st = Rc::clone(&state);
@@ -904,13 +902,6 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let st = Rc::clone(&state);
         panel.delay_spin.connect_value_changed(move |sp| {
             st.borrow_mut().config.overlay_mouseover_trigger_delay_ms = sp.value() as u64;
-            schedule_config_save(&st);
-        });
-    }
-    {
-        let st = Rc::clone(&state);
-        panel.timer_alert_spin.connect_value_changed(move |sp| {
-            st.borrow_mut().config.timer_alert_seconds = sp.value() as u64;
             schedule_config_save(&st);
         });
     }
@@ -1376,9 +1367,6 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             show_tier_tribe,
             show_opp,
             show_friendly,
-            hide_timers,
-            timer_alert,
-            timer_alert_secs,
             bob_combat,
             bob_shop,
             show_browser_btn,
@@ -1392,7 +1380,6 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             col_fh,
             active_key,
             is_pinned_active,
-            phase_elapsed_secs,
         ) = {
             let mut s = state.borrow_mut();
             let SharedAppState {
@@ -1423,10 +1410,6 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             } else {
                 (None, false)
             };
-            let elapsed = tracker
-                .phase_started_at
-                .map(|t| t.elapsed().as_secs())
-                .unwrap_or(0);
             let c = &s.config;
             (
                 c.only_show_over_hearthstone,
@@ -1439,9 +1422,6 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 c.show_leaderboard_tier_and_tribe,
                 c.show_opponent_board_hud,
                 c.show_friendly_board_hud,
-                c.hide_timers,
-                c.timer_alert,
-                c.timer_alert_seconds,
                 c.show_bobs_buddy_during_combat,
                 c.show_bobs_buddy_during_shopping,
                 c.show_minion_browser_button,
@@ -1455,7 +1435,6 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 c.portrait_col_h,
                 active,
                 pinned,
-                elapsed,
             )
         };
 
@@ -1473,21 +1452,22 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             Rc::clone(&state.borrow().last_snapshot)
         };
 
+        // Hide `GameOver` from the live HUD (keep showing `Combat` + odds bar) so the log's
+        // server-side outcome never spoils the final fight while animations are still playing!
+        let display_phase = if hud_snap.phase == BgPhase::GameOver && hud_snap.turn > 0 {
+            BgPhase::Combat
+        } else {
+            hud_snap.phase
+        };
         let in_match = is_preview
             || (hud_snap.is_battlegrounds
-                && hud_snap.phase != BgPhase::Menu
-                && hud_snap.phase != BgPhase::GameOver
+                && display_phase != BgPhase::Menu
                 && hud_snap.turn > 0);
-        let secs = if is_preview {
-            hud_snap.phase_elapsed_secs
-        } else {
-            phase_elapsed_secs
-        };
 
         // --- ZONE 1: Bob's Buddy Pill (dirty-checked!) ---
         let show_bob = in_match
-            && ((hud_snap.phase == BgPhase::Combat && bob_combat)
-                || (hud_snap.phase == BgPhase::Recruit && bob_shop));
+            && ((display_phase == BgPhase::Combat && bob_combat)
+                || (display_phase == BgPhase::Recruit && bob_shop));
         if hud.odds_banner.is_visible() != show_bob {
             hud.odds_banner.set_visible(show_bob);
         }
@@ -1597,17 +1577,13 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             hud.odds_bar.queue_draw();
         }
 
-        // --- ZONE 2: Top-Right Bar (dirty-checked!) ---
-        let alert_on = hud_snap.phase == BgPhase::Recruit && timer_alert && secs >= timer_alert_secs;
+        // --- ZONE 2: Top-Right Bar (dirty-checked, no spoilers & no timer!) ---
         let top_right_sig = format!(
-            "{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{:?}|{}|{}|{}",
             hud_snap.is_battlegrounds,
             hud_snap.is_duos,
-            hud_snap.phase,
+            display_phase,
             hud_snap.turn,
-            secs,
-            hide_timers,
-            alert_on,
             show_browser_btn,
             browser_expanded,
         );
@@ -1619,23 +1595,13 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             } else {
                 hud.turn_lbl.set_text("hdt-rs");
             }
-            hud.phase_lbl.set_text(hud_snap.phase.label());
+            hud.phase_lbl.set_text(display_phase.label());
             hud.phase_lbl.remove_css_class("phase-combat");
             hud.phase_lbl.remove_css_class("phase-recruit");
-            match hud_snap.phase {
+            match display_phase {
                 BgPhase::Combat => hud.phase_lbl.add_css_class("phase-combat"),
                 BgPhase::Recruit => hud.phase_lbl.add_css_class("phase-recruit"),
                 _ => {}
-            }
-            hud.timer_lbl.set_visible(!hide_timers && in_match);
-            hud.timer_lbl
-                .set_text(&format!("{}:{:02}", secs / 60, secs % 60));
-            if alert_on {
-                hud.timer_lbl.remove_css_class("hud-timer");
-                hud.timer_lbl.add_css_class("hud-timer-alert");
-            } else {
-                hud.timer_lbl.remove_css_class("hud-timer-alert");
-                hud.timer_lbl.add_css_class("hud-timer");
             }
             hud.pool_chip_btn.set_visible(show_browser_btn);
             if browser_expanded {
@@ -2581,7 +2547,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 state.borrow_mut().last_live_sig = live_sig;
                 panel.live_status_lbl.set_text(&format!(
                     "{}  ·  Turn {}  ·  {}  ·  {} ({}+{} HP, Tier {})  ·  {} [{}]",
-                    hud_snap.phase.label(),
+                    display_phase.label(),
                     hud_snap.turn,
                     if hud_snap.is_duos { "Duos" } else { "Solo" },
                     hud_snap.local_hero_name,

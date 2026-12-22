@@ -74,9 +74,6 @@ pub struct ControlPanel {
     pub recap_game_cb: CheckButton,
     pub ct_cb: CheckButton,
     pub delay_spin: SpinButton,
-    pub hide_timers_cb: CheckButton,
-    pub timer_alert_cb: CheckButton,
-    pub timer_alert_spin: SpinButton,
     pub sim_spin: SpinButton,
     pub col_x_spin: SpinButton,
     pub col_y_spin: SpinButton,
@@ -343,15 +340,6 @@ impl ControlPanel {
         let delay_spin = SpinButton::with_range(0.0, 1000.0, 25.0);
         delay_spin.set_value(cfg.overlay_mouseover_trigger_delay_ms as f64);
         delay_row.append(&delay_spin);
-        let hide_timers_cb = CheckButton::with_label("Hide Turn Timer");
-        hide_timers_cb.set_active(cfg.hide_timers);
-        let timer_alert_row = GtkBox::new(Orientation::Horizontal, 8);
-        let timer_alert_cb = CheckButton::with_label("Turn timer red alert at (sec):");
-        timer_alert_cb.set_active(cfg.timer_alert);
-        let timer_alert_spin = SpinButton::with_range(10.0, 150.0, 5.0);
-        timer_alert_spin.set_value(cfg.timer_alert_seconds as f64);
-        timer_alert_row.append(&timer_alert_cb);
-        timer_alert_row.append(&timer_alert_spin);
         let sim_row = GtkBox::new(Orientation::Horizontal, 8);
         sim_row.append(&Label::new(Some("Combat sim iterations:")));
         let sim_spin = SpinButton::with_range(500.0, 20000.0, 500.0);
@@ -367,8 +355,6 @@ impl ControlPanel {
         hero_mmr_row.append(&hero_mmr_settings_dd);
         grp_sim.append(&delay_row);
         grp_sim.append(&hero_mmr_row);
-        grp_sim.append(&hide_timers_cb);
-        grp_sim.append(&timer_alert_row);
         grp_sim.append(&sim_row);
         settings_box.append(&grp_sim);
 
@@ -478,9 +464,6 @@ impl ControlPanel {
             recap_game_cb,
             ct_cb,
             delay_spin,
-            hide_timers_cb,
-            timer_alert_cb,
-            timer_alert_spin,
             sim_spin,
             col_x_spin,
             col_y_spin,
