@@ -1662,6 +1662,12 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     } else if p.is_next_opponent && p.is_alive() {
                         slot.add_css_class("portrait-slot-next");
                     }
+                    let top_chips = GtkBox::new(Orientation::Horizontal, 2);
+                    top_chips.set_halign(Align::End);
+                    top_chips.set_valign(Align::Start);
+                    top_chips.set_margin_top(2);
+                    top_chips.set_margin_end(2);
+                    let mut has_chip = false;
                     if show_lobby {
                         if let Some(t) = p.last_seen_turn {
                             let seen_txt = if p.is_next_opponent && p.is_alive() {
@@ -1671,19 +1677,13 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                             };
                             let seen = Label::new(Some(&seen_txt));
                             seen.add_css_class("portrait-seen-chip");
-                            seen.set_halign(Align::Start);
-                            seen.set_valign(Align::Start);
-                            seen.set_margin_top(2);
-                            seen.set_margin_start(2);
-                            slot.add_overlay(&seen);
+                            top_chips.append(&seen);
+                            has_chip = true;
                         } else if p.is_next_opponent && p.is_alive() {
                             let next = Label::new(Some("⚔"));
                             next.add_css_class("portrait-seen-chip");
-                            next.set_halign(Align::Start);
-                            next.set_valign(Align::Start);
-                            next.set_margin_top(2);
-                            next.set_margin_start(2);
-                            slot.add_overlay(&next);
+                            top_chips.append(&next);
+                            has_chip = true;
                         }
                     }
                     if show_tier_tribe {
@@ -1695,11 +1695,11 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                         };
                         let tt = Label::new(Some(&txt));
                         tt.add_css_class("portrait-tribe-chip");
-                        tt.set_halign(Align::End);
-                        tt.set_valign(Align::End);
-                        tt.set_margin_bottom(2);
-                        tt.set_margin_end(2);
-                        slot.add_overlay(&tt);
+                        top_chips.append(&tt);
+                        has_chip = true;
+                    }
+                    if has_chip {
+                        slot.add_overlay(&top_chips);
                     }
                 }
                 hud.portrait_col.append(&slot);
@@ -1732,7 +1732,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             if popup_sig != state.borrow().last_popup_sig {
                 state.borrow_mut().last_popup_sig = popup_sig;
                 let slot_h = col_h as f64 / 8.0;
-                let target_y = col_y + (row_idx as f64 * slot_h).round() as i32 - 36;
+                let target_y = col_y + (row_idx as f64 * slot_h).round() as i32;
                 let max_y = (oh.round() as i32 - 220).max(12);
                 hud.hover_popup.set_margin_top(target_y.clamp(12, max_y));
                 hud.hover_popup.set_margin_start(col_x + col_w + 12);
