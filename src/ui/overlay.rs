@@ -18,6 +18,12 @@ pub struct OverlayHud {
     pub tie_lbl: Label,
     pub loss_lbl: Label,
     pub odds_meta_lbl: Label,
+    pub odds_detail_row: GtkBox,
+    pub odds_avg_pill: Label,
+    pub odds_kill_pill: Label,
+    pub odds_die_pill: Label,
+    pub odds_range_pill: Label,
+    pub odds_engine_pill: Label,
     pub odds_bar: DrawingArea,
     pub odds_ratios: Rc<RefCell<(f64, f64, f64)>>,
     pub top_right_bar: GtkBox,
@@ -86,23 +92,23 @@ impl OverlayHud {
         hud_overlay.set_child(Some(&transparent_bg));
         win.set_child(Some(&hud_overlay));
 
-        // --- ZONE 1: TOP-CENTER — Bob's Buddy Odds Pill ---
+        // --- ZONE 1: TOP-CENTER — Detailed Bob's Buddy Odds Banner ---
         let odds_banner = GtkBox::new(Orientation::Vertical, 4);
         odds_banner.add_css_class("hud-odds-banner");
         odds_banner.set_halign(Align::Center);
         odds_banner.set_valign(Align::Start);
         odds_banner.set_margin_top(10);
-        odds_banner.set_size_request(340, -1);
+        odds_banner.set_size_request(420, -1);
 
-        let odds_top_row = GtkBox::new(Orientation::Horizontal, 10);
+        let odds_top_row = GtkBox::new(Orientation::Horizontal, 12);
         odds_top_row.set_halign(Align::Center);
         let odds_prefix_lbl = Label::new(Some(""));
         odds_prefix_lbl.add_css_class("hud-muted");
-        let win_lbl = Label::new(Some("W —"));
+        let win_lbl = Label::new(Some("WIN —"));
         win_lbl.add_css_class("odds-win");
-        let tie_lbl = Label::new(Some("T —"));
+        let tie_lbl = Label::new(Some("TIE —"));
         tie_lbl.add_css_class("odds-tie");
-        let loss_lbl = Label::new(Some("L —"));
+        let loss_lbl = Label::new(Some("LOSS —"));
         loss_lbl.add_css_class("odds-loss");
         let odds_meta_lbl = Label::new(Some(""));
         odds_meta_lbl.add_css_class("odds-meta");
@@ -112,9 +118,31 @@ impl OverlayHud {
         odds_top_row.append(&loss_lbl);
         odds_top_row.append(&odds_meta_lbl);
 
+        let odds_detail_row = GtkBox::new(Orientation::Horizontal, 6);
+        odds_detail_row.set_halign(Align::Center);
+        let odds_avg_pill = Label::new(Some("Avg —"));
+        odds_avg_pill.add_css_class("odds-stat-pill");
+        let odds_kill_pill = Label::new(Some("Kill 0.0%"));
+        odds_kill_pill.add_css_class("odds-stat-pill");
+        odds_kill_pill.set_tooltip_text(Some("Chance you deal lethal damage to your opponent"));
+        let odds_die_pill = Label::new(Some("Die 0.0%"));
+        odds_die_pill.add_css_class("odds-stat-pill");
+        odds_die_pill.set_tooltip_text(Some("Chance your opponent deals lethal damage to you"));
+        let odds_range_pill = Label::new(Some("Dmg —"));
+        odds_range_pill.add_css_class("odds-stat-pill");
+        odds_range_pill.set_tooltip_text(Some("Max damage range (taken .. dealt)"));
+        let odds_engine_pill = Label::new(Some("BB"));
+        odds_engine_pill.add_css_class("odds-stat-pill");
+        odds_engine_pill.add_css_class("odds-engine-pill");
+        odds_detail_row.append(&odds_avg_pill);
+        odds_detail_row.append(&odds_kill_pill);
+        odds_detail_row.append(&odds_die_pill);
+        odds_detail_row.append(&odds_range_pill);
+        odds_detail_row.append(&odds_engine_pill);
+
         let odds_ratios: Rc<RefCell<(f64, f64, f64)>> = Rc::new(RefCell::new((0.0, 0.0, 0.0)));
         let odds_bar = DrawingArea::new();
-        odds_bar.set_content_height(6);
+        odds_bar.set_content_height(7);
         odds_bar.set_hexpand(true);
         {
             let ratios = Rc::clone(&odds_ratios);
@@ -160,6 +188,7 @@ impl OverlayHud {
         }
         odds_banner.append(&odds_top_row);
         odds_banner.append(&odds_bar);
+        odds_banner.append(&odds_detail_row);
         hud_overlay.add_overlay(&odds_banner);
 
         // --- ZONE 2: TOP-RIGHT — Unified Compact Status Pill ---
@@ -484,6 +513,12 @@ impl OverlayHud {
             tie_lbl,
             loss_lbl,
             odds_meta_lbl,
+            odds_detail_row,
+            odds_avg_pill,
+            odds_kill_pill,
+            odds_die_pill,
+            odds_range_pill,
+            odds_engine_pill,
             odds_bar,
             odds_ratios,
             top_right_bar,

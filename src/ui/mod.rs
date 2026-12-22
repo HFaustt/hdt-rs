@@ -1493,8 +1493,19 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         }
         let odds_sig = match &hud_snap.last_combat_odds {
             Some(o) => format!(
-                "{:?}|{}|{}|{}|{}|{}|{}|{}",
-                hud_snap.phase, o.iterations, o.wins, o.ties, o.losses, o.total_damage_delta, o.engine, o.approx
+                "{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                hud_snap.phase,
+                o.iterations,
+                o.wins,
+                o.ties,
+                o.losses,
+                o.lethal_for,
+                o.lethal_against,
+                o.max_damage_for,
+                o.max_damage_against,
+                o.total_damage_delta,
+                o.engine,
+                o.approx
             ),
             None => format!("{:?}|none", hud_snap.phase),
         };
@@ -1502,40 +1513,85 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
 
         if odds_changed {
             state.borrow_mut().last_odds_sig = odds_sig;
-            if hud_snap.phase == BgPhase::Recruit {
+            let is_recruit = hud_snap.phase == BgPhase::Recruit;
+            if is_recruit {
                 hud.odds_banner.add_css_class("hud-odds-compact");
                 hud.odds_banner.set_size_request(-1, -1);
                 hud.odds_prefix_lbl.set_text("Last:");
                 hud.odds_bar.set_visible(false);
+                hud.odds_detail_row.set_visible(false);
+                hud.odds_meta_lbl.set_visible(true);
             } else {
                 hud.odds_banner.remove_css_class("hud-odds-compact");
-                hud.odds_banner.set_size_request(340, -1);
+                hud.odds_banner.set_size_request(420, -1);
                 hud.odds_prefix_lbl.set_text("");
                 hud.odds_bar.set_visible(true);
+                hud.odds_detail_row.set_visible(true);
+                hud.odds_meta_lbl.set_visible(false);
             }
             if let Some(ref odds) = hud_snap.last_combat_odds {
-                hud.win_lbl.set_text(&format!("W {:.0}%", odds.win_pct()));
-                hud.tie_lbl.set_text(&format!("T {:.0}%", odds.tie_pct()));
-                hud.loss_lbl.set_text(&format!("L {:.0}%", odds.loss_pct()));
-                let mut meta = format!("{:+.1} dmg", odds.avg_damage());
-                if odds.lethal_for_pct() >= 1.0 && hud_snap.phase == BgPhase::Combat {
-                    meta.push_str(&format!(" · Kill {:.0}%", odds.lethal_for_pct()));
-                }
-                if odds.lethal_against_pct() >= 1.0 && hud_snap.phase == BgPhase::Combat {
-                    meta.push_str(&format!(" · Die {:.0}%", odds.lethal_against_pct()));
-                }
-                if odds.engine == "Bob's Buddy" {
-                    meta.push_str(" · BB");
+                let win_p = odds.win_pct();
+                let tie_p = odds.tie_pct();
+                let loss_p = odds.loss_pct();
+                let kill_p = odds.lethal_for_pct();
+                let die_p = odds.lethal_against_pct();
+                let avg = odds.avg_damage();
+                let iters_lbl = if odds.iterations >= 1000 {
+                    format!("{:.1}k", odds.iterations as f64 / 1000.0)
+                } else {
+                    format!("{}", odds.iterations)
+                };
+                let eng_tag = if odds.engine == "Bob's Buddy" {
+                    "BB"
                 } else if odds.approx {
-                    meta.push_str(" · ≈");
+                    "≈"
+                } else {
+                    "Rust"
+                };
+
+                hud.win_lbl.set_text(&format!("WIN {win_p:.1}%"));
+                hud.tie_lbl.set_text(&format!("TIE {tie_p:.1}%"));
+                hud.loss_lbl.set_text(&format!("LOSS {loss_p:.1}%"));
+
+                // Compact inline summary for Recruit "Last:" pill
+                hud.odds_meta_lbl.set_text(&format!(
+                    "Avg {avg:+.1} · Kill {kill_p:.1}% · Die {die_p:.1}% · {eng_tag}"
+                ));
+
+                // Detailed telemetry row during Combat
+                hud.odds_avg_pill.set_text(&format!("Avg {avg:+.1}"));
+                hud.odds_kill_pill.set_text(&format!("Kill {kill_p:.1}%"));
+                if kill_p > 0.0 {
+                    hud.odds_kill_pill.add_css_class("odds-lethal-for");
+                } else {
+                    hud.odds_kill_pill.remove_css_class("odds-lethal-for");
                 }
-                hud.odds_meta_lbl.set_text(&meta);
-                *hud.odds_ratios.borrow_mut() = (odds.win_pct(), odds.tie_pct(), odds.loss_pct());
+                hud.odds_die_pill.set_text(&format!("Die {die_p:.1}%"));
+                if die_p > 0.0 {
+                    hud.odds_die_pill.add_css_class("odds-lethal-against");
+                } else {
+                    hud.odds_die_pill.remove_css_class("odds-lethal-against");
+                }
+                hud.odds_range_pill.set_text(&format!(
+                    "Dmg -{}..+{}",
+                    odds.max_damage_against, odds.max_damage_for
+                ));
+                hud.odds_engine_pill
+                    .set_text(&format!("{eng_tag} · {iters_lbl}"));
+
+                *hud.odds_ratios.borrow_mut() = (win_p, tie_p, loss_p);
             } else {
-                hud.win_lbl.set_text("W —");
-                hud.tie_lbl.set_text("T —");
-                hud.loss_lbl.set_text("L —");
+                hud.win_lbl.set_text("WIN —");
+                hud.tie_lbl.set_text("TIE —");
+                hud.loss_lbl.set_text("LOSS —");
                 hud.odds_meta_lbl.set_text("waiting");
+                hud.odds_avg_pill.set_text("Avg —");
+                hud.odds_kill_pill.set_text("Kill —");
+                hud.odds_kill_pill.remove_css_class("odds-lethal-for");
+                hud.odds_die_pill.set_text("Die —");
+                hud.odds_die_pill.remove_css_class("odds-lethal-against");
+                hud.odds_range_pill.set_text("Dmg —");
+                hud.odds_engine_pill.set_text("—");
                 *hud.odds_ratios.borrow_mut() = (0.0, 0.0, 0.0);
             }
             hud.odds_bar.queue_draw();

@@ -338,9 +338,34 @@ window.overlay-win {{
 }}
 .odds-meta {{
     color: {muted};
-    font-size: 10.5px;
+    font-size: 10px;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
+}}
+.odds-stat-pill {{
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid {border};
+    border-radius: 999px;
+    padding: 1px 7px;
+    font-size: 9.5px;
+    font-weight: 700;
+    color: {muted};
+    font-variant-numeric: tabular-nums;
+}}
+.odds-lethal-for {{
+    background-color: rgba(16, 185, 129, 0.22);
+    border-color: rgba(52, 211, 153, 0.58);
+    color: #a7f3d0;
+}}
+.odds-lethal-against {{
+    background-color: rgba(239, 68, 68, 0.24);
+    border-color: rgba(248, 113, 113, 0.65);
+    color: #fecaca;
+}}
+.odds-engine-pill {{
+    background-color: {accent_soft};
+    border-color: {border};
+    color: {accent_text};
 }}
 .section-hdr {{
     font-size: 10px;
