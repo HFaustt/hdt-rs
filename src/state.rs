@@ -49,6 +49,10 @@ pub struct MinionSnapshot {
     pub stealth: bool,
     pub cleave: bool,
     pub deathrattle: bool,
+    #[serde(default)]
+    pub script_data_num_1: i32,
+    #[serde(default)]
+    pub script_data_num_2: i32,
 }
 
 impl MinionSnapshot {
@@ -188,6 +192,9 @@ pub struct Entity {
     pub blood_gem_atk: i32,
     pub blood_gem_hp: i32,
     pub script_data_num_1: i32,
+    pub script_data_num_2: i32,
+    pub old_god_atk: i32,
+    pub old_god_hp: i32,
     pub attached: i32,
 }
 
@@ -261,6 +268,8 @@ impl Entity {
             stealth: self.stealth,
             cleave,
             deathrattle: self.deathrattle,
+            script_data_num_1: self.script_data_num_1,
+            script_data_num_2: self.script_data_num_2,
         }
     }
 
@@ -340,6 +349,20 @@ impl Default for UiSnapshot {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct CombatPlayerBuffs {
+    pub undead_atk: i32,
+    pub spell_atk: i32,
+    pub spell_hp: i32,
+    pub spells_played: u32,
+    pub gem_atk: i32,
+    pub gem_hp: i32,
+    pub old_god_card_id: String,
+    pub old_god_atk: i32,
+    pub old_god_hp: i32,
+    pub old_god_req: i32,
+}
+
 #[derive(Debug, Clone)]
 pub struct CombatSimJob {
     pub seq: u64,
@@ -353,6 +376,8 @@ pub struct CombatSimJob {
     pub damage_cap: Option<i32>,
     pub is_duos: bool,
     pub available_races: Vec<String>,
+    pub friendly_buffs: CombatPlayerBuffs,
+    pub opponent_buffs: CombatPlayerBuffs,
 }
 
 pub struct GameTracker {
@@ -385,6 +410,9 @@ pub struct GameTracker {
     combat_outcome_recorded: bool,
     available_tribes: HashSet<String>,
     damage_cap: Option<i32>,
+    old_god_dbid: u32,
+    old_god_req: i32,
+    last_combat_job: Option<CombatSimJob>,
 
     combat_snapshotted_this_turn: bool,
     combat_opponent_hero_id: Option<i32>,
@@ -428,6 +456,9 @@ impl GameTracker {
             combat_outcome_recorded: false,
             available_tribes: HashSet::new(),
             damage_cap: None,
+            old_god_dbid: 0,
+            old_god_req: 4,
+            last_combat_job: None,
             combat_snapshotted_this_turn: false,
             combat_opponent_hero_id: None,
             current_friendly_board: Vec::new(),
@@ -463,6 +494,9 @@ impl GameTracker {
         self.combat_outcome_recorded = false;
         self.available_tribes.clear();
         self.damage_cap = None;
+        self.old_god_dbid = 0;
+        self.old_god_req = 4;
+        self.last_combat_job = None;
         self.combat_snapshotted_this_turn = false;
         self.combat_opponent_hero_id = None;
         self.current_friendly_board.clear();
@@ -732,6 +766,7 @@ impl GameTracker {
         // Update entity fields first
         let in_alt_tavern = tag == "RESOURCES"
             && self.entities.values().any(|e| e.alt_tavern_in_progress);
+        let mut needs_combat_buff_refresh = false;
         let ent_card_type;
         {
             let ent = self.entities.entry(eid).or_default();
@@ -800,10 +835,29 @@ impl GameTracker {
                 "BACON_BLOODGEMBUFFATKVALUE" => ent.blood_gem_atk = num.max(0),
                 "BACON_BLOODGEMBUFFHEALTHVALUE" => ent.blood_gem_hp = num.max(0),
                 "TAG_SCRIPT_DATA_NUM_1" => ent.script_data_num_1 = num,
+                "TAG_SCRIPT_DATA_NUM_2" => ent.script_data_num_2 = num,
+                "BACON_OLD_GOD_ATTACK" => {
+                    ent.old_god_atk = num.max(0);
+                    if self.phase == BgPhase::Combat && self.combat_snapshotted_this_turn && num > 0
+                    {
+                        needs_combat_buff_refresh = true;
+                    }
+                }
+                "BACON_OLD_GOD_HEALTH" => {
+                    ent.old_god_hp = num.max(0);
+                    if self.phase == BgPhase::Combat && self.combat_snapshotted_this_turn && num > 0
+                    {
+                        needs_combat_buff_refresh = true;
+                    }
+                }
                 "ATTACHED" => ent.attached = num,
                 _ => {}
             }
             ent_card_type = ent.card_type;
+        }
+
+        if needs_combat_buff_refresh {
+            self.refresh_combat_job_buffs(db);
         }
 
         // Capture lobby tribes strictly from live minions after Mulligan
@@ -819,6 +873,16 @@ impl GameTracker {
 
         if is_game_entity {
             match tag {
+                "BACON_GLOBAL_OLD_GOD_DBID" => {
+                    if num > 0 {
+                        self.old_god_dbid = num as u32;
+                    }
+                }
+                "BACON_GLOBAL_OLD_GOD_SUMMON_REQ" => {
+                    if num > 0 {
+                        self.old_god_req = num;
+                    }
+                }
                 "BOARD_VISUAL_STATE" => {
                     if num == 2 {
                         self.enter_combat();
@@ -1058,7 +1122,15 @@ impl GameTracker {
         self.sim_seq += 1;
         let mut races: Vec<String> = self.available_tribes.iter().cloned().collect();
         races.sort();
-        self.pending_bobs_buddy_job = Some(CombatSimJob {
+        let bob_entity_id = self
+            .entities
+            .values()
+            .find(|e| e.card_type == 2 && Some(e.player_id) == self.bob_player_id)
+            .map(|e| e.id);
+        let friendly_buffs =
+            self.collect_combat_buffs(self.local_player_entity_id, self.local_player_id, db);
+        let opponent_buffs = self.collect_combat_buffs(bob_entity_id, self.bob_player_id, db);
+        let job = CombatSimJob {
             seq: self.sim_seq,
             friendly,
             opponent,
@@ -1070,7 +1142,90 @@ impl GameTracker {
             damage_cap: self.damage_cap,
             is_duos: self.is_duos,
             available_races: races,
-        });
+            friendly_buffs,
+            opponent_buffs,
+        };
+        self.last_combat_job = Some(job.clone());
+        self.pending_bobs_buddy_job = Some(job);
+    }
+
+    fn collect_combat_buffs(
+        &self,
+        player_entity_id: Option<i32>,
+        player_id: Option<i32>,
+        db: &CardDb,
+    ) -> CombatPlayerBuffs {
+        let undead_atk = self
+            .entities
+            .values()
+            .filter(|e| {
+                e.card_id == "BG25_011pe"
+                    && e.zone == "PLAY"
+                    && if e.attached > 0 {
+                        Some(e.attached) == player_entity_id
+                    } else {
+                        Some(e.controller) == player_id
+                    }
+            })
+            .max_by_key(|e| e.id)
+            .map(|e| e.script_data_num_1.max(0))
+            .unwrap_or(0);
+
+        let old_god_card_id = db
+            .id_from_dbf(self.old_god_dbid)
+            .unwrap_or("")
+            .to_string();
+
+        if let Some(pe) = player_entity_id.and_then(|id| self.entities.get(&id)) {
+            CombatPlayerBuffs {
+                undead_atk,
+                spell_atk: pe.spell_buff_atk,
+                spell_hp: pe.spell_buff_hp,
+                spells_played: pe.spells_played,
+                gem_atk: pe.blood_gem_atk,
+                gem_hp: pe.blood_gem_hp,
+                old_god_card_id,
+                old_god_atk: pe.old_god_atk,
+                old_god_hp: pe.old_god_hp,
+                old_god_req: self.old_god_req,
+            }
+        } else {
+            CombatPlayerBuffs {
+                undead_atk,
+                old_god_card_id,
+                old_god_req: self.old_god_req,
+                ..Default::default()
+            }
+        }
+    }
+
+    /// Re-queues the current combat simulation when late Start-of-Combat tags (like
+    /// `BACON_OLD_GOD_ATTACK`/`HEALTH` on the rotating opponent) arrive right after `BOARD_VISUAL_STATE=2`.
+    fn refresh_combat_job_buffs(&mut self, db: &CardDb) {
+        let Some(mut job) = self.last_combat_job.clone() else {
+            return;
+        };
+        let bob_entity_id = self
+            .entities
+            .values()
+            .find(|e| e.card_type == 2 && Some(e.player_id) == self.bob_player_id)
+            .map(|e| e.id);
+        let friendly_buffs =
+            self.collect_combat_buffs(self.local_player_entity_id, self.local_player_id, db);
+        let opponent_buffs = self.collect_combat_buffs(bob_entity_id, self.bob_player_id, db);
+        if friendly_buffs.old_god_atk == job.friendly_buffs.old_god_atk
+            && friendly_buffs.old_god_hp == job.friendly_buffs.old_god_hp
+            && opponent_buffs.old_god_atk == job.opponent_buffs.old_god_atk
+            && opponent_buffs.old_god_hp == job.opponent_buffs.old_god_hp
+        {
+            return;
+        }
+        self.sim_seq += 1;
+        job.seq = self.sim_seq;
+        job.friendly_buffs = friendly_buffs;
+        job.opponent_buffs = opponent_buffs;
+        self.last_combat_job = Some(job.clone());
+        self.pending_bobs_buddy_job = Some(job);
     }
 
     pub fn apply_external_odds(&mut self, seq: u64, odds: CombatOdds) {

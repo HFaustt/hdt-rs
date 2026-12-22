@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using BobsBuddy;
 using BobsBuddy.Simulation;
+using BobsBuddy.Spells;
 using HearthDb.Enums;
 
 namespace HdtRsBridge
@@ -67,6 +68,8 @@ namespace HdtRsBridge
             bool mwf = f.Length > 11 && f[11] == "1";
             bool stealth = f.Length > 12 && f[12] == "1";
             bool cleave = f.Length > 13 && f[13] == "1";
+            int sd1 = f.Length > 14 ? ParseIntSafe(f[14], 0) : 0;
+            int sd2 = f.Length > 15 ? ParseIntSafe(f[15], 0) : 0;
 
             Minion m = null;
             if (!string.IsNullOrEmpty(cardId))
@@ -93,7 +96,55 @@ namespace HdtRsBridge
             m.megaWindfury = mwf;
             m.stealth = stealth;
             if (cleave) m.cleave = true;
+            if (sd1 != 0) m.ScriptDataNum1 = sd1;
+            if (sd2 != 0) m.ScriptDataNum2 = sd2;
             return m;
+        }
+
+        // Format: undeadAtk,spellAtk,spellHp,spellsPlayed,gemAtk,gemHp,deityCardId,deityAtk,deityHp,deityReq
+        static void ApplyPlayerBuffs(Simulator sim, Player player, string spec, bool friendly)
+        {
+            if (string.IsNullOrEmpty(spec)) return;
+            var f = spec.Split(',');
+            if (f.Length > 0) player.UndeadAttackBonus = Math.Max(0, ParseIntSafe(f[0], 0));
+            if (f.Length > 1) player.TavernSpellAtkBuff = Math.Max(0, ParseIntSafe(f[1], 0));
+            if (f.Length > 2) player.TavernSpellHealthBuff = Math.Max(0, ParseIntSafe(f[2], 0));
+            if (f.Length > 3) player.TavernSpellCounter = Math.Max(0, ParseIntSafe(f[3], 0));
+            if (f.Length > 4) player.BloodGemAtkBuff = Math.Max(0, ParseIntSafe(f[4], 0));
+            if (f.Length > 5) player.BloodGemHealthBuff = Math.Max(0, ParseIntSafe(f[5], 0));
+
+            string deityCardId = f.Length > 6 ? f[6] : "";
+            int deityAtk = f.Length > 7 ? ParseIntSafe(f[7], 0) : 0;
+            int deityHp = f.Length > 8 ? ParseIntSafe(f[8], 0) : 0;
+            int deityReq = f.Length > 9 ? ParseIntSafe(f[9], 4) : 4;
+            if (deityAtk > 0 && deityHp > 0)
+            {
+                try
+                {
+                    var obj = sim.ObjectiveFactory.Create("BG_OldGod", friendly);
+                    var sigil = obj as DeitySigil;
+                    if (sigil != null)
+                    {
+                        sigil.ScriptDataNum1 = deityReq > 0 ? deityReq : 4;
+                        sigil.ScriptDataNum2 = deityAtk;
+                        sigil.ScriptDataNum3 = deityHp;
+
+                        Minion dm = null;
+                        if (!string.IsNullOrEmpty(deityCardId))
+                        {
+                            try { dm = sim.MinionFactory.CreateFromCardId(deityCardId, friendly); }
+                            catch { dm = null; }
+                        }
+                        if (dm == null) dm = new Minion(string.IsNullOrEmpty(deityCardId) ? "BGFYM_000" : deityCardId, friendly, sim);
+                        dm.baseAttack = deityAtk;
+                        dm.baseHealth = deityHp;
+                        dm.IsDeity = true;
+                        sigil.AttachedMinion = dm;
+                        player.Objectives.Add(sigil);
+                    }
+                }
+                catch { /* ignore unsupported objective setup */ }
+            }
         }
 
         static string Sanitize(string s)
@@ -105,7 +156,7 @@ namespace HdtRsBridge
         static string HandleLine(string line)
         {
             if (line == "PING")
-                return "PONG\t1.1";
+                return "PONG\t1.2";
 
             var parts = line.Split('\t');
             if (parts.Length < 13 || parts[0] != "SIM")
@@ -165,6 +216,8 @@ namespace HdtRsBridge
                     if (!string.IsNullOrEmpty(ms))
                         input.Opponent.Side.Add(ParseMinion(sim, ms, false));
             }
+            if (parts.Length > 13) ApplyPlayerBuffs(sim, input.Player, parts[13], true);
+            if (parts.Length > 14) ApplyPlayerBuffs(sim, input.Opponent, parts[14], false);
 
             int threads = Math.Max(1, Math.Min(8, Environment.ProcessorCount));
             var runner = new SimulationRunner();

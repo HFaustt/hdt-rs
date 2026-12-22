@@ -311,6 +311,16 @@ impl CardDb {
         self.by_id.get(card_id)
     }
 
+    pub fn id_from_dbf(&self, dbf_id: u32) -> Option<&str> {
+        if dbf_id == 0 {
+            return None;
+        }
+        self.by_id
+            .values()
+            .find(|c| c.dbf_id == dbf_id)
+            .map(|c| c.id.as_str())
+    }
+
     pub fn name_of<'a>(&'a self, card_id: &'a str) -> &'a str {
         self.by_id
             .get(card_id)

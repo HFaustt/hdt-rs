@@ -1,6 +1,6 @@
 use crate::config::data_dir;
 use crate::simulator::CombatOdds;
-use crate::state::MinionSnapshot;
+use crate::state::{CombatPlayerBuffs, MinionSnapshot};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -277,6 +277,8 @@ impl BobsBuddyClient {
         damage_cap: Option<i32>,
         is_duos: bool,
         available_races: &[String],
+        friendly_buffs: &CombatPlayerBuffs,
+        opponent_buffs: &CombatPlayerBuffs,
         iterations: usize,
         max_duration_ms: usize,
     ) -> Result<CombatOdds, String> {
@@ -290,7 +292,7 @@ impl BobsBuddyClient {
             .join(",");
 
         let line = format!(
-            "SIM\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+            "SIM\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
             friendly_tier.max(1),
             opponent_tier.max(1),
             friendly_hp.max(1),
@@ -303,6 +305,8 @@ impl BobsBuddyClient {
             races_clean,
             encode_board(friendly),
             encode_board(opponent),
+            encode_buffs(friendly_buffs),
+            encode_buffs(opponent_buffs),
         );
 
         let resp = self.send_and_recv(&line, READ_TIMEOUT)?;
@@ -414,13 +418,30 @@ fn sanitize_field(s: &str) -> String {
         .collect()
 }
 
+fn encode_buffs(b: &CombatPlayerBuffs) -> String {
+    let cid = sanitize_field(&b.old_god_card_id);
+    format!(
+        "{},{},{},{},{},{},{},{},{},{}",
+        b.undead_atk.max(0),
+        b.spell_atk.max(0),
+        b.spell_hp.max(0),
+        b.spells_played,
+        b.gem_atk.max(0),
+        b.gem_hp.max(0),
+        cid,
+        b.old_god_atk.max(0),
+        b.old_god_hp.max(0),
+        b.old_god_req.max(0),
+    )
+}
+
 fn encode_board(board: &[MinionSnapshot]) -> String {
     board
         .iter()
         .map(|m| {
             let cid = sanitize_field(&m.card_id);
             format!(
-                "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 cid,
                 m.atk.max(0),
                 m.health.max(1),
@@ -435,6 +456,8 @@ fn encode_board(board: &[MinionSnapshot]) -> String {
                 b(m.mega_windfury),
                 b(m.stealth),
                 b(m.cleave),
+                m.script_data_num_1,
+                m.script_data_num_2,
             )
         })
         .collect::<Vec<_>>()

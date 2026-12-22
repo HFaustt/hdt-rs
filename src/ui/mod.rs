@@ -299,6 +299,7 @@ fn preview_snapshot() -> UiSnapshot {
         stealth: false,
         cleave: false,
         deathrattle: rb,
+        ..Default::default()
     };
     let board_a = vec![
         make_m("BG36_098", "Zoatroid", 1, 18, 12, false, false, true, false),
@@ -1225,6 +1226,8 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     job.damage_cap,
                     job.is_duos,
                     &job.available_races,
+                    &job.friendly_buffs,
+                    &job.opponent_buffs,
                     iters.max(2000),
                     1800,
                 ) {
