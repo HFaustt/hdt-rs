@@ -1644,12 +1644,10 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 hud.portrait_col.remove_css_class("portrait-col-preview");
             }
             clear_children(&hud.portrait_col);
-            let slot_h = (col_h as f64 / 8.0).round().max(36.0) as i32;
             for idx in 0..8 {
                 let maybe_p = hud_snap.lobby.get(idx);
                 let slot = Overlay::new();
                 slot.add_css_class("portrait-slot");
-                slot.set_size_request(-1, slot_h);
                 slot.set_vexpand(true);
                 slot.set_hexpand(true);
                 if is_preview {

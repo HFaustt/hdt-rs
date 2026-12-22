@@ -200,11 +200,12 @@ impl OverlayHud {
         // --- ZONE 3: LEFT EDGE — Invisible Hover Hitboxes over Hearthstone's 8 Portraits ---
         let portrait_col = GtkBox::new(Orientation::Vertical, 0);
         portrait_col.add_css_class("portrait-col");
+        portrait_col.set_homogeneous(true);
         portrait_col.set_halign(Align::Start);
         portrait_col.set_valign(Align::Start);
         portrait_col.set_margin_start(141);
-        portrait_col.set_margin_top(168);
-        portrait_col.set_size_request(74, 648);
+        portrait_col.set_margin_top(140);
+        portrait_col.set_size_request(74, 669);
         hud_overlay.add_overlay(&portrait_col);
 
         // --- ZONE 3B: HOVER POPUP — Y-aligned Last-Seen Board Cards ---

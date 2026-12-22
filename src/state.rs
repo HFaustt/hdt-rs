@@ -1294,6 +1294,16 @@ impl GameTracker {
                 dedup.push(p);
             }
         }
+        dedup.sort_by_key(|p| {
+            (
+                if p.leaderboard_place == 0 {
+                    99
+                } else {
+                    p.leaderboard_place
+                },
+                std::cmp::Reverse(p.total_hp()),
+            )
+        });
         dedup.truncate(8);
 
         let next_opponent_name = next_opp_id
