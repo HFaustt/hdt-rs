@@ -2149,7 +2149,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             }
         }
 
-        // --- ZONE 6: Top-Left Spell Power, Extra Gold, Blood Gem & Free Refresh Tracker ---
+        // --- ZONE 6: Spell Power, Extra Gold, Blood Gem & Free Refresh Tracker (next to Hero Power) ---
         let (show_buff_cfg, active_buff_kind, is_buff_pinned) = {
             let s = state.borrow();
             let (kind, pinned) = if let Some(hk) = s.hovered_buff_kind {
@@ -2164,6 +2164,20 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let show_buff_bar = show_buff_cfg && in_match && !show_hero_select;
         if hud.buff_bar.is_visible() != show_buff_bar {
             hud.buff_bar.set_visible(show_buff_bar);
+        }
+        if show_buff_bar && ow > 200.0 && oh > 200.0 {
+            let bx = (ow * 0.642).round() as i32;
+            let by = (oh * 0.680).round() as i32;
+            if hud.buff_bar.margin_start() != bx {
+                hud.buff_bar.set_margin_start(bx);
+            }
+            if hud.buff_bar.margin_top() != by {
+                hud.buff_bar.set_margin_top(by);
+            }
+            let pop_bottom = (oh - by as f64 + 10.0).round().max(16.0) as i32;
+            if hud.buff_popup.margin_bottom() != pop_bottom {
+                hud.buff_popup.set_margin_bottom(pop_bottom);
+            }
         }
         let has_quilboar = hud_snap.available_tribes.iter().any(|t| t == "Quilboar");
         let show_gem_pill = has_quilboar

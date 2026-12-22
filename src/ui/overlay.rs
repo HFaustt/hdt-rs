@@ -421,13 +421,13 @@ impl OverlayHud {
         hero_select_box.append(&hero_select_cards_row);
         hud_overlay.add_overlay(&hero_select_box);
 
-        // --- ZONE 6: TOP-LEFT — Spell Power, Extra Gold, Blood Gem & Free Refresh Tracker ---
+        // --- ZONE 6: Next to Hero Power (slightly above it, like original HDT) ---
         let buff_bar = GtkBox::new(Orientation::Horizontal, 5);
         buff_bar.add_css_class("buff-bar");
         buff_bar.set_halign(Align::Start);
         buff_bar.set_valign(Align::Start);
-        buff_bar.set_margin_top(10);
-        buff_bar.set_margin_start(12);
+        buff_bar.set_margin_top(653);
+        buff_bar.set_margin_start(986);
         buff_bar.set_visible(false);
 
         let spell_pill = Label::new(Some("✦ +0/+0"));
@@ -456,10 +456,10 @@ impl OverlayHud {
 
         let buff_popup = GtkBox::new(Orientation::Vertical, 6);
         buff_popup.add_css_class("buff-popup");
-        buff_popup.set_halign(Align::Start);
-        buff_popup.set_valign(Align::Start);
-        buff_popup.set_margin_top(48);
-        buff_popup.set_margin_start(12);
+        buff_popup.set_halign(Align::End);
+        buff_popup.set_valign(Align::End);
+        buff_popup.set_margin_end(18);
+        buff_popup.set_margin_bottom(320);
         buff_popup.set_visible(false);
         hud_overlay.add_overlay(&buff_popup);
 
