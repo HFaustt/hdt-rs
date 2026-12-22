@@ -525,7 +525,7 @@ pub fn make_hero_select_card(
     if is_best {
         card.add_css_class("hero-select-best");
     }
-    card.set_size_request(192, -1);
+    card.set_size_request(212, -1);
     card.set_hexpand(false);
 
     // Top bar: Tier badge + BEST badge + Armor pill

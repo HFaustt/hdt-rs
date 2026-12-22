@@ -1550,8 +1550,10 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let col_w = if ow > 200.0 { (ow * col_fw).round().max(54.0) as i32 } else { 74 };
         let col_h = if oh > 200.0 { (oh * col_fh).round().max(300.0) as i32 } else { 648 };
 
-        let show_portrait_layer =
-            (hv || show_lobby || show_tier_tribe) && (is_preview || !hud_snap.lobby.is_empty());
+        let show_portrait_layer = hud_snap.phase != BgPhase::Mulligan
+            && !state.borrow().preview_hero_select
+            && (hv || show_lobby || show_tier_tribe)
+            && (is_preview || !hud_snap.lobby.is_empty());
         if hud.portrait_col.is_visible() != show_portrait_layer {
             hud.portrait_col.set_visible(show_portrait_layer);
         }
@@ -2081,6 +2083,9 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         if hud.hero_select_box.is_visible() != show_hero_select {
             hud.hero_select_box.set_visible(show_hero_select);
         }
+        if hud.hero_select_hdr_lbl.is_visible() != show_hero_select {
+            hud.hero_select_hdr_lbl.set_visible(show_hero_select);
+        }
         if show_hero_select {
             let hs_sig = {
                 let s = state.borrow();
@@ -2103,9 +2108,14 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 let top_y = if oh > 200.0 {
                     (oh * hero_sel_y).round() as i32
                 } else {
-                    158
+                    197
                 };
                 hud.hero_select_box.set_margin_top(top_y);
+                if ow > 200.0 {
+                    // Scale gap to match Hearthstone's ~19.5% center-to-center hero spacing
+                    let slot_gap = ((ow * 0.195) - 212.0).round().clamp(24.0, 140.0) as i32;
+                    hud.hero_select_cards_row.set_spacing(slot_gap);
+                }
 
                 let (mmr_lbl, has_stats, best_idx) = {
                     let s = state.borrow();

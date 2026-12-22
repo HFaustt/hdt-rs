@@ -78,7 +78,7 @@ fn default_hero_stats_mmr() -> u8 {
     50
 }
 fn default_hero_select_y() -> f64 {
-    0.165
+    0.205
 }
 fn default_hs_dir() -> PathBuf {
     default_paths().0

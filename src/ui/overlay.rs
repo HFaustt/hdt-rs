@@ -403,21 +403,26 @@ impl OverlayHud {
         hud_overlay.add_overlay(&friendly_pill);
 
         // --- ZONE 5: HERO SELECT (Mulligan) Tier & Pick-Rate Strip ---
-        let hero_select_box = GtkBox::new(Orientation::Vertical, 6);
-        hero_select_box.set_halign(Align::Center);
-        hero_select_box.set_valign(Align::Start);
-        hero_select_box.set_margin_top(158);
-        hero_select_box.set_visible(false);
-
+        // Header pill lives cleanly at top-center (above "Choose a Hero" & lobby tribes line!)
         let hero_select_hdr_lbl = Label::new(Some("HERO SELECT"));
         hero_select_hdr_lbl.add_css_class("hud-bar");
         hero_select_hdr_lbl.add_css_class("tabular-nums");
         hero_select_hdr_lbl.set_halign(Align::Center);
+        hero_select_hdr_lbl.set_valign(Align::Start);
+        hero_select_hdr_lbl.set_margin_top(12);
+        hero_select_hdr_lbl.set_visible(false);
+        hud_overlay.add_overlay(&hero_select_hdr_lbl);
 
-        let hero_select_cards_row = GtkBox::new(Orientation::Horizontal, 16);
+        // Stat cards row sits cleanly BELOW Hearthstone's tribe list, centered over each portrait
+        let hero_select_box = GtkBox::new(Orientation::Vertical, 0);
+        hero_select_box.set_halign(Align::Center);
+        hero_select_box.set_valign(Align::Start);
+        hero_select_box.set_margin_top(197);
+        hero_select_box.set_visible(false);
+
+        let hero_select_cards_row = GtkBox::new(Orientation::Horizontal, 88);
         hero_select_cards_row.set_halign(Align::Center);
 
-        hero_select_box.append(&hero_select_hdr_lbl);
         hero_select_box.append(&hero_select_cards_row);
         hud_overlay.add_overlay(&hero_select_box);
 
