@@ -66,6 +66,8 @@ struct SharedAppState {
     pinned_player_key: Option<String>,
     hovered_buff_kind: Option<BuffKind>,
     pinned_buff_kind: Option<BuffKind>,
+    hovering_buff_popup: bool,
+    buff_leave_timer: Option<glib::SourceId>,
     hovered_match_idx: Option<usize>,
     save_timer: Option<glib::SourceId>,
     art_refresh_timer: Option<glib::SourceId>,
@@ -138,6 +140,8 @@ pub fn run_gui(config: AppConfig, db: CardDb, history: MatchHistory) {
         pinned_player_key: None,
         hovered_buff_kind: None,
         pinned_buff_kind: None,
+        hovering_buff_popup: false,
+        buff_leave_timer: None,
         hovered_match_idx: None,
         save_timer: None,
         art_refresh_timer: None,
@@ -200,6 +204,25 @@ fn schedule_config_save(state: &Rc<RefCell<SharedAppState>>) {
         let _ = s.config.save();
     });
     state.borrow_mut().save_timer = Some(id);
+}
+
+fn cancel_buff_leave(s: &mut SharedAppState) {
+    if let Some(id) = s.buff_leave_timer.take() {
+        id.remove();
+    }
+}
+
+fn schedule_buff_leave(st: &Rc<RefCell<SharedAppState>>) {
+    cancel_buff_leave(&mut st.borrow_mut());
+    let st_c = Rc::clone(st);
+    let id = glib::timeout_add_local_once(Duration::from_millis(120), move || {
+        let mut s = st_c.borrow_mut();
+        s.buff_leave_timer = None;
+        if !s.hovering_buff_popup {
+            s.hovered_buff_kind = None;
+        }
+    });
+    st.borrow_mut().buff_leave_timer = Some(id);
 }
 
 fn cancel_hover_timer(state: &mut SharedAppState) {
@@ -498,7 +521,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     hud.win.present();
     panel.win.present();
 
-    // --- Wire Buff Tracker Pills (Hover = show buff source minions, Click = pin) ---
+    // --- Wire Buff Tracker Pills + Popup (grace timer prevents hover flicker!) ---
     for (pill, kind) in [
         (&hud.spell_pill, BuffKind::SpellPower),
         (&hud.gold_pill, BuffKind::ExtraGold),
@@ -508,16 +531,15 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let st_enter = Rc::clone(&state);
         motion.connect_enter(move |_, _, _| {
             let mut s = st_enter.borrow_mut();
-            s.hovered_buff_kind = Some(kind);
-            s.last_buff_popup_sig.clear();
+            cancel_buff_leave(&mut s);
+            if s.hovered_buff_kind != Some(kind) {
+                s.hovered_buff_kind = Some(kind);
+                s.last_buff_popup_sig.clear();
+            }
         });
         let st_leave = Rc::clone(&state);
         motion.connect_leave(move |_| {
-            let mut s = st_leave.borrow_mut();
-            if s.hovered_buff_kind == Some(kind) {
-                s.hovered_buff_kind = None;
-                s.last_buff_popup_sig.clear();
-            }
+            schedule_buff_leave(&st_leave);
         });
         pill.add_controller(motion);
 
@@ -525,6 +547,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let st_click = Rc::clone(&state);
         click.connect_released(move |_, _, _, _| {
             let mut s = st_click.borrow_mut();
+            cancel_buff_leave(&mut s);
             if s.pinned_buff_kind == Some(kind) {
                 s.pinned_buff_kind = None;
             } else {
@@ -534,6 +557,25 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             s.last_buff_popup_sig.clear();
         });
         pill.add_controller(click);
+    }
+    // Keep popup open smoothly while pointer is inside the buff minion cards popup
+    {
+        let pop_motion = EventControllerMotion::new();
+        let st_enter = Rc::clone(&state);
+        pop_motion.connect_enter(move |_, _, _| {
+            let mut s = st_enter.borrow_mut();
+            cancel_buff_leave(&mut s);
+            s.hovering_buff_popup = true;
+        });
+        let st_leave = Rc::clone(&state);
+        pop_motion.connect_leave(move |_| {
+            {
+                let mut s = st_leave.borrow_mut();
+                s.hovering_buff_popup = false;
+            }
+            schedule_buff_leave(&st_leave);
+        });
+        hud.buff_popup.add_controller(pop_motion);
     }
 
     // --- Wire Overlay Chips ---
@@ -2184,7 +2226,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             if hud.buff_bar.margin_top() != by {
                 hud.buff_bar.set_margin_top(by);
             }
-            let pop_bottom = (oh - by as f64 + 10.0).round().max(16.0) as i32;
+            let pop_bottom = (oh - by as f64 + 16.0).round().max(16.0) as i32;
             if hud.buff_popup.margin_bottom() != pop_bottom {
                 hud.buff_popup.set_margin_bottom(pop_bottom);
             }
@@ -2327,7 +2369,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     (&hud.portrait_col, hv && !show_hero_select),
                     (&hud.hover_popup, is_pinned_active && hud.hover_popup.is_visible()),
                     (&hud.buff_bar, show_buff_bar),
-                    (&hud.buff_popup, is_buff_pinned && hud.buff_popup.is_visible()),
+                    (&hud.buff_popup, show_buff_bar && hud.buff_popup.is_visible()),
                     (&hud.top_right_bar, true),
                     (&hud.browser_card, show_ov_browser),
                     (&hud.session_card, show_recap && !show_hero_select),
