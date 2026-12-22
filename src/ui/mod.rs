@@ -660,6 +660,36 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
     }
     {
         let st = Rc::clone(&state);
+        let cb = panel.comp_lobby_only_cb.clone();
+        hud.ov_comps_pool_btn.connect_clicked(move |_| {
+            {
+                let mut s = st.borrow_mut();
+                s.comp_lobby_only = true;
+                s.last_ov_comps_sig.clear();
+                s.last_comps_tab_sig.clear();
+            }
+            if !cb.is_active() {
+                cb.set_active(true);
+            }
+        });
+    }
+    {
+        let st = Rc::clone(&state);
+        let cb = panel.comp_lobby_only_cb.clone();
+        hud.ov_comps_all_btn.connect_clicked(move |_| {
+            {
+                let mut s = st.borrow_mut();
+                s.comp_lobby_only = false;
+                s.last_ov_comps_sig.clear();
+                s.last_comps_tab_sig.clear();
+            }
+            if cb.is_active() {
+                cb.set_active(false);
+            }
+        });
+    }
+    {
+        let st = Rc::clone(&state);
         hud.browser_close_btn.connect_clicked(move |_| {
             let mut s = st.borrow_mut();
             s.browser_expanded = false;
@@ -1189,6 +1219,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             let mut s = st.borrow_mut();
             s.comp_lobby_only = cb.is_active();
             s.last_comps_tab_sig.clear();
+            s.last_ov_comps_sig.clear();
         });
     }
     {
@@ -2169,10 +2200,11 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             let ov_comps_sig = {
                 let s = state.borrow();
                 format!(
-                    "{}|{}|{}|{:?}|{}",
+                    "{}|{}|{}|{}|{:?}|{}",
                     s.config.hero_stats_mmr_percentile,
                     s.comp_stats.len(),
                     s.comp_stats.last_updated,
+                    s.comp_lobby_only,
                     s.ov_selected_comp_id,
                     hud_snap.available_tribes.join(",")
                 )
@@ -2181,13 +2213,21 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 state.borrow_mut().last_ov_comps_sig = ov_comps_sig;
                 let active_set: HashSet<String> =
                     hud_snap.available_tribes.iter().cloned().collect();
-                let (pct, sel_id) = {
+                let (pct, lobby_only, sel_id) = {
                     let s = state.borrow();
                     (
                         s.config.hero_stats_mmr_percentile,
+                        s.comp_lobby_only,
                         s.ov_selected_comp_id.clone(),
                     )
                 };
+                if lobby_only {
+                    hud.ov_comps_pool_btn.add_css_class("filter-chip-active");
+                    hud.ov_comps_all_btn.remove_css_class("filter-chip-active");
+                } else {
+                    hud.ov_comps_pool_btn.remove_css_class("filter-chip-active");
+                    hud.ov_comps_all_btn.add_css_class("filter-chip-active");
+                }
                 let mut s = state.borrow_mut();
                 let SharedAppState {
                     comp_stats,
@@ -2198,7 +2238,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 let ranked = comp_stats.ranked_for_mmr(pct);
                 let visible: Vec<_> = ranked
                     .into_iter()
-                    .filter(|v| v.entry.is_playable_in_lobby(&active_set))
+                    .filter(|v| !lobby_only || v.entry.is_playable_in_lobby(&active_set))
                     .collect();
 
                 if let Some(ref sid) = sel_id {
@@ -2226,20 +2266,24 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     hud.ov_comps_detail_box.set_visible(false);
                     hud.ov_comps_list_box.set_visible(true);
                     let hdr = if comp_stats.len() == 0 {
-                        "Loading meta comps…".to_string()
+                        "Loading…".to_string()
+                    } else if !lobby_only {
+                        format!("All {} comps", visible.len())
                     } else if active_set.is_empty() {
-                        format!("{} comps · all tribes", visible.len())
+                        format!("{} (no lobby)", visible.len())
                     } else {
-                        format!("{} playable in this lobby", visible.len())
+                        format!("{} in pool", visible.len())
                     };
                     hud.ov_comps_hdr_lbl.set_text(&hdr);
                     clear_children(&hud.ov_comps_list_box);
                     for view in &visible {
                         let cid = view.entry.comp_id.clone();
+                        let in_pool = view.entry.is_playable_in_lobby(&active_set);
                         let st_c = Rc::clone(&state);
                         let row = make_overlay_comp_row(
                             view,
                             false,
+                            in_pool,
                             move || {
                                 let mut s = st_c.borrow_mut();
                                 s.ov_selected_comp_id = Some(cid.clone());
@@ -2864,10 +2908,12 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     .or_else(|| views.first().map(|v| v.entry.comp_id.clone()));
                 *selected_comp_id = active_id.clone();
 
-                let lobby_note = if *comp_lobby_only && !active_set.is_empty() {
-                    " · lobby tribes"
+                let lobby_note = if !*comp_lobby_only {
+                    " · all comps"
+                } else if active_set.is_empty() {
+                    " · no active lobby (showing all)"
                 } else {
-                    ""
+                    " · current pool"
                 };
                 let summary = if comp_stats.len() > 0 {
                     format!(
@@ -2885,10 +2931,12 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 for view in &views {
                     let cid = view.entry.comp_id.clone();
                     let is_sel = active_id.as_deref() == Some(cid.as_str());
+                    let in_pool = view.entry.is_playable_in_lobby(&active_set);
                     let st_c = Rc::clone(&state);
                     let row = make_comp_list_row(
                         view,
                         is_sel,
+                        in_pool,
                         move || {
                             let mut s = st_c.borrow_mut();
                             s.selected_comp_id = Some(cid.clone());

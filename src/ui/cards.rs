@@ -853,6 +853,7 @@ fn make_fallback_comp_card(card: &CompCard, art_path: Option<&Path>, width: i32,
 pub fn make_comp_list_row(
     view: &CompView<'_>,
     selected: bool,
+    in_pool: bool,
     on_select: impl Fn() + 'static,
     art: &mut ArtCache,
 ) -> GtkBox {
@@ -860,6 +861,9 @@ pub fn make_comp_list_row(
     row.add_css_class("comp-list-row");
     if selected {
         row.add_css_class("comp-list-row-selected");
+    }
+    if !in_pool {
+        row.add_css_class("comp-row-dim");
     }
 
     let top = GtkBox::new(Orientation::Horizontal, 7);
@@ -893,6 +897,11 @@ pub fn make_comp_list_row(
         let d = Label::new(Some(diff));
         d.add_css_class(diff_css_class(diff));
         badge_row.append(&d);
+    }
+    if !in_pool {
+        let out = Label::new(Some("NOT IN POOL"));
+        out.add_css_class("comp-out-chip");
+        badge_row.append(&out);
     }
     name_col.append(&badge_row);
     top.append(&name_col);
@@ -1105,6 +1114,7 @@ pub fn render_comp_detail_pane(
 pub fn make_overlay_comp_row(
     view: &CompView<'_>,
     selected: bool,
+    in_pool: bool,
     on_toggle: impl Fn() + 'static,
     art: &mut ArtCache,
 ) -> GtkBox {
@@ -1112,6 +1122,9 @@ pub fn make_overlay_comp_row(
     row.add_css_class("comp-ov-row");
     if selected {
         row.add_css_class("comp-ov-row-selected");
+    }
+    if !in_pool {
+        row.add_css_class("comp-row-dim");
     }
 
     let top = GtkBox::new(Orientation::Horizontal, 6);
@@ -1137,7 +1150,12 @@ pub fn make_overlay_comp_row(
     title_col.append(&sub);
     top.append(&title_col);
 
-    if let Some(tr) = view.entry.required_tribes.first() {
+    if !in_pool {
+        let out = Label::new(Some("OUT"));
+        out.add_css_class("comp-out-chip");
+        out.set_valign(Align::Start);
+        top.append(&out);
+    } else if let Some(tr) = view.entry.required_tribes.first() {
         let ch = Label::new(Some(race_short(tr)));
         ch.add_css_class("comp-tribe-chip");
         ch.set_valign(Align::Start);

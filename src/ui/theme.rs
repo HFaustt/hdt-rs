@@ -776,6 +776,18 @@ window.overlay-win {{
     font-weight: 700;
     padding: 0px 6px;
 }}
+.comp-out-chip {{
+    background-color: rgba(239, 68, 68, 0.16);
+    border: 1px solid rgba(248, 113, 113, 0.38);
+    border-radius: 999px;
+    color: #fca5a5;
+    font-size: 8px;
+    font-weight: 800;
+    padding: 0px 5px;
+}}
+.comp-row-dim {{
+    opacity: 0.62;
+}}
 .comp-diff-easy {{
     background-color: rgba(16, 185, 129, 0.20);
     border: 1px solid rgba(52, 211, 153, 0.45);

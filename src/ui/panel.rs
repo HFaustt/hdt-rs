@@ -231,9 +231,9 @@ impl ControlPanel {
         let comp_search_entry = Entry::new();
         comp_search_entry.set_placeholder_text(Some("Search comp, tribe, or minion..."));
         comp_search_entry.set_hexpand(true);
-        let comp_lobby_only_cb = CheckButton::with_label("Lobby only");
+        let comp_lobby_only_cb = CheckButton::with_label("Current pool only");
         comp_lobby_only_cb.set_active(true);
-        comp_lobby_only_cb.set_tooltip_text(Some("When in a match, show only comps playable with active lobby tribes"));
+        comp_lobby_only_cb.set_tooltip_text(Some("Toggle between comps in the current lobby pool and all meta comps"));
         let comp_sort_dd = DropDown::new(
             Some(StringList::new(&[
                 "Sort: Tier / Avg Place",

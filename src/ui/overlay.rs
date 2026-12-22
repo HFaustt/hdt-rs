@@ -48,6 +48,8 @@ pub struct OverlayHud {
     pub ov_comps_content: GtkBox,
     pub ov_comps_hdr_lbl: Label,
     pub ov_comps_back_btn: Button,
+    pub ov_comps_pool_btn: Button,
+    pub ov_comps_all_btn: Button,
     pub ov_comps_list_box: GtkBox,
     pub ov_comps_detail_box: GtkBox,
     pub opp_card: GtkBox,
@@ -403,7 +405,7 @@ impl OverlayHud {
         ov_comps_content.set_vexpand(true);
         ov_comps_content.set_visible(false);
 
-        let ov_comps_sub_row = GtkBox::new(Orientation::Horizontal, 6);
+        let ov_comps_sub_row = GtkBox::new(Orientation::Horizontal, 4);
         let ov_comps_back_btn = Button::with_label("← Comps");
         ov_comps_back_btn.add_css_class("filter-chip");
         ov_comps_back_btn.set_focus_on_click(false);
@@ -413,8 +415,21 @@ impl OverlayHud {
         ov_comps_hdr_lbl.add_css_class("hud-muted");
         ov_comps_hdr_lbl.set_halign(Align::Start);
         ov_comps_hdr_lbl.set_hexpand(true);
+        let ov_comps_pool_btn = Button::with_label("Pool");
+        ov_comps_pool_btn.add_css_class("filter-chip");
+        ov_comps_pool_btn.add_css_class("filter-chip-active");
+        ov_comps_pool_btn.set_focus_on_click(false);
+        ov_comps_pool_btn.set_can_focus(false);
+        ov_comps_pool_btn.set_tooltip_text(Some("Show only comps playable in the current lobby pool"));
+        let ov_comps_all_btn = Button::with_label("All");
+        ov_comps_all_btn.add_css_class("filter-chip");
+        ov_comps_all_btn.set_focus_on_click(false);
+        ov_comps_all_btn.set_can_focus(false);
+        ov_comps_all_btn.set_tooltip_text(Some("Show all meta comps"));
         ov_comps_sub_row.append(&ov_comps_back_btn);
         ov_comps_sub_row.append(&ov_comps_hdr_lbl);
+        ov_comps_sub_row.append(&ov_comps_pool_btn);
+        ov_comps_sub_row.append(&ov_comps_all_btn);
         ov_comps_content.append(&ov_comps_sub_row);
 
         let ov_comps_scroll = ScrolledWindow::new();
@@ -591,6 +606,8 @@ impl OverlayHud {
             ov_comps_content,
             ov_comps_hdr_lbl,
             ov_comps_back_btn,
+            ov_comps_pool_btn,
+            ov_comps_all_btn,
             ov_comps_list_box,
             ov_comps_detail_box,
             opp_card,
