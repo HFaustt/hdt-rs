@@ -406,6 +406,7 @@ fn preview_snapshot() -> UiSnapshot {
             free_refreshes: 1,
             blood_gem_atk: 1,
             blood_gem_hp: 2,
+            undead_atk_buff: 6,
         },
         active_log_session: "preview".into(),
         lines_parsed: 68719,
@@ -526,6 +527,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         (&hud.spell_pill, BuffKind::SpellPower),
         (&hud.gold_pill, BuffKind::ExtraGold),
         (&hud.gem_pill, BuffKind::BloodGem),
+        (&hud.undead_pill, BuffKind::UndeadAttack),
     ] {
         let motion = EventControllerMotion::new();
         let st_enter = Rc::clone(&state);
@@ -2235,12 +2237,14 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let show_gem_pill = has_quilboar
             || hud_snap.buffs.blood_gem_atk > 0
             || hud_snap.buffs.blood_gem_hp > 0;
+        let has_undead = hud_snap.available_tribes.iter().any(|t| t == "Undead");
+        let show_undead_pill = has_undead || hud_snap.buffs.undead_atk_buff > 0;
         let show_refresh_pill = hud_snap.buffs.free_refreshes > 0;
 
         if show_buff_bar {
             let b = &hud_snap.buffs;
             let bar_sig = format!(
-                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}",
+                "{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}",
                 b.spell_buff_atk,
                 b.spell_buff_hp,
                 b.spells_played,
@@ -2248,7 +2252,9 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 b.free_refreshes,
                 b.blood_gem_atk,
                 b.blood_gem_hp,
+                b.undead_atk_buff,
                 show_gem_pill,
+                show_undead_pill,
                 show_refresh_pill,
                 active_buff_kind
             );
@@ -2295,6 +2301,20 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     hud.gem_pill.remove_css_class("buff-pill-active");
                 }
 
+                hud.undead_pill.set_visible(show_undead_pill);
+                hud.undead_pill
+                    .set_text(&format!("☠ +{}", b.undead_atk_buff));
+                if b.undead_atk_buff > 0 {
+                    hud.undead_pill.add_css_class("buff-pill-undead");
+                } else {
+                    hud.undead_pill.remove_css_class("buff-pill-undead");
+                }
+                if active_buff_kind == Some(BuffKind::UndeadAttack) {
+                    hud.undead_pill.add_css_class("buff-pill-active");
+                } else {
+                    hud.undead_pill.remove_css_class("buff-pill-active");
+                }
+
                 hud.refresh_pill.set_visible(show_refresh_pill);
                 hud.refresh_pill.set_text(&format!("↻ {}", b.free_refreshes));
             }
@@ -2304,7 +2324,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             if let Some(kind) = active_buff_kind {
                 let b = &hud_snap.buffs;
                 let popup_sig = format!(
-                    "{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
+                    "{:?}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     kind,
                     is_buff_pinned,
                     b.spell_buff_atk,
@@ -2313,6 +2333,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                     b.extra_gold_next_turn,
                     b.blood_gem_atk,
                     b.blood_gem_hp,
+                    b.undead_atk_buff,
                     include_t7,
                     hud_snap.is_duos,
                     hud_snap.available_tribes.join(",")

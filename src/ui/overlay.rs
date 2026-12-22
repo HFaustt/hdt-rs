@@ -52,6 +52,7 @@ pub struct OverlayHud {
     pub spell_pill: Label,
     pub gold_pill: Label,
     pub gem_pill: Label,
+    pub undead_pill: Label,
     pub refresh_pill: Label,
     pub buff_popup: GtkBox,
     last_input_region: RefCell<Option<(usize, bool, Vec<(i32, i32, i32, i32)>)>>,
@@ -448,6 +449,11 @@ impl OverlayHud {
         gem_pill.set_tooltip_text(Some("Blood Gem value (hover/click to see minions)"));
         gem_pill.set_visible(false);
 
+        let undead_pill = Label::new(Some("☠ +0"));
+        undead_pill.add_css_class("buff-pill");
+        undead_pill.set_tooltip_text(Some("Undead Attack buff this game (hover/click to see minions)"));
+        undead_pill.set_visible(false);
+
         let refresh_pill = Label::new(Some("↻ 0"));
         refresh_pill.add_css_class("buff-pill");
         refresh_pill.set_tooltip_text(Some("Free Refreshes available"));
@@ -456,6 +462,7 @@ impl OverlayHud {
         buff_bar.append(&spell_pill);
         buff_bar.append(&gold_pill);
         buff_bar.append(&gem_pill);
+        buff_bar.append(&undead_pill);
         buff_bar.append(&refresh_pill);
         hud_overlay.add_overlay(&buff_bar);
 
@@ -510,6 +517,7 @@ impl OverlayHud {
             spell_pill,
             gold_pill,
             gem_pill,
+            undead_pill,
             refresh_pill,
             buff_popup,
             last_input_region: RefCell::new(None),

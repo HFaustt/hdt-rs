@@ -30,6 +30,7 @@ pub enum BuffKind {
     SpellPower,
     ExtraGold,
     BloodGem,
+    UndeadAttack,
 }
 
 impl BuffKind {
@@ -38,6 +39,7 @@ impl BuffKind {
             Self::SpellPower => "TAVERN SPELL BUFF",
             Self::ExtraGold => "EXTRA GOLD",
             Self::BloodGem => "BLOOD GEM BUFF",
+            Self::UndeadAttack => "UNDEAD ATTACK BUFF",
         }
     }
 }
@@ -433,6 +435,10 @@ impl CardDb {
                     BuffKind::BloodGem => {
                         lower.contains("blood gem")
                             && (lower.contains("extra") || lower.contains("additional"))
+                    }
+                    BuffKind::UndeadAttack => {
+                        lower.contains("undead")
+                            && lower.contains("attack this game")
                     }
                 }
             })

@@ -687,6 +687,11 @@ window.overlay-win {{
     background-color: rgba(234, 88, 12, 0.20);
     color: #fed7aa;
 }}
+.buff-pill-undead {{
+    border-color: rgba(45, 212, 191, 0.65);
+    background-color: rgba(13, 148, 136, 0.22);
+    color: #99f6e4;
+}}
 .buff-popup {{
     background-color: {popup_bg};
     border: 1px solid {accent};

@@ -98,6 +98,7 @@ pub struct BgBuffStats {
     pub free_refreshes: i32,
     pub blood_gem_atk: i32,
     pub blood_gem_hp: i32,
+    pub undead_atk_buff: i32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -182,6 +183,8 @@ pub struct Entity {
     pub free_refreshes: i32,
     pub blood_gem_atk: i32,
     pub blood_gem_hp: i32,
+    pub script_data_num_1: i32,
+    pub attached: i32,
 }
 
 impl Entity {
@@ -550,14 +553,16 @@ impl GameTracker {
             PowerEvent::ShowEntity { entity, card_id } => {
                 if let Some(eid) = self.resolve_and_seed_entity(&entity, db) {
                     self.current_block_entity_id = Some(eid);
-                    if let Some(ent) = self.entities.get_mut(&eid) {
-                        if !card_id.is_empty() {
-                            if card_id.starts_with("TB_BaconShop") || card_id.starts_with("BG") {
-                                self.is_battlegrounds = true;
-                            }
-                            ent.card_id = card_id;
-                            ent.apply_card_defaults(db);
+                    let ent = self.entities.entry(eid).or_insert_with(|| Entity {
+                        id: eid,
+                        ..Default::default()
+                    });
+                    if !card_id.is_empty() {
+                        if card_id.starts_with("TB_BaconShop") || card_id.starts_with("BG") {
+                            self.is_battlegrounds = true;
                         }
+                        ent.card_id = card_id;
+                        ent.apply_card_defaults(db);
                     }
                     self.record_tribes_from_entity(eid, db);
                 }
@@ -780,6 +785,8 @@ impl GameTracker {
                 "BACON_FREE_REFRESH_COUNT" => ent.free_refreshes = num.max(0),
                 "BACON_BLOODGEMBUFFATKVALUE" => ent.blood_gem_atk = num.max(0),
                 "BACON_BLOODGEMBUFFHEALTHVALUE" => ent.blood_gem_hp = num.max(0),
+                "TAG_SCRIPT_DATA_NUM_1" => ent.script_data_num_1 = num,
+                "ATTACHED" => ent.attached = num,
                 _ => {}
             }
             ent_card_type = ent.card_type;
@@ -1337,6 +1344,22 @@ impl GameTracker {
             Vec::new()
         };
 
+        let undead_atk_buff = self
+            .entities
+            .values()
+            .filter(|e| {
+                e.card_id == "BG25_011pe"
+                    && e.zone == "PLAY"
+                    && if e.attached > 0 {
+                        Some(e.attached) == self.local_player_entity_id
+                    } else {
+                        Some(e.controller) == self.local_player_id
+                    }
+            })
+            .max_by_key(|e| e.id)
+            .map(|e| e.script_data_num_1.max(0))
+            .unwrap_or(0);
+
         let buffs = self
             .local_player_entity_id
             .and_then(|id| self.entities.get(&id))
@@ -1348,8 +1371,12 @@ impl GameTracker {
                 free_refreshes: e.free_refreshes,
                 blood_gem_atk: e.blood_gem_atk,
                 blood_gem_hp: e.blood_gem_hp,
+                undead_atk_buff,
             })
-            .unwrap_or_default();
+            .unwrap_or_else(|| BgBuffStats {
+                undead_atk_buff,
+                ..Default::default()
+            });
 
         UiSnapshot {
             scene_mode: self.scene_mode.clone(),
@@ -1514,5 +1541,31 @@ mod tests {
         assert_eq!(b.free_refreshes, 2);
         assert_eq!(b.blood_gem_atk, 1);
         assert_eq!(b.blood_gem_hp, 2);
+    }
+
+    #[test]
+    fn tracks_only_local_undead_attack_buff_enchant() {
+        let db = CardDb::default();
+        let mut t = GameTracker::new(100);
+        t.local_player_entity_id = Some(6);
+        t.local_player_id = Some(1);
+        let lines = [
+            "D 16:21:13 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=1585 CardID=BG25_011pe",
+            "D 16:21:13 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+            "D 16:21:13 GameState.DebugPrintPower() -     tag=CARDTYPE value=ENCHANTMENT",
+            "D 16:21:13 GameState.DebugPrintPower() -     tag=TAG_SCRIPT_DATA_NUM_1 value=8",
+            "D 16:21:13 GameState.DebugPrintPower() -     tag=ATTACHED value=6",
+            "D 16:21:13 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+            "D 16:21:13 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=9999 CardID=BG25_011pe",
+            "D 16:21:13 GameState.DebugPrintPower() -     tag=CONTROLLER value=11",
+            "D 16:21:13 GameState.DebugPrintPower() -     tag=CARDTYPE value=ENCHANTMENT",
+            "D 16:21:13 GameState.DebugPrintPower() -     tag=TAG_SCRIPT_DATA_NUM_1 value=27",
+            "D 16:21:13 GameState.DebugPrintPower() -     tag=ATTACHED value=9",
+            "D 16:21:13 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+        ];
+        for l in lines {
+            t.feed_power_line(l, &db, None);
+        }
+        assert_eq!(t.snapshot(&db).buffs.undead_atk_buff, 8);
     }
 }

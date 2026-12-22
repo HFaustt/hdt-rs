@@ -708,6 +708,7 @@ pub fn render_buff_sources_popup(
         BuffKind::SpellPower => format!("+{}/+{}", buffs.spell_buff_atk, buffs.spell_buff_hp),
         BuffKind::ExtraGold => format!("+{} next turn", buffs.extra_gold_next_turn),
         BuffKind::BloodGem => format!("+{}/+{}", 1 + buffs.blood_gem_atk, 1 + buffs.blood_gem_hp),
+        BuffKind::UndeadAttack => format!("+{} Attack", buffs.undead_atk_buff),
     };
 
     let title_row = GtkBox::new(Orientation::Horizontal, 6);
@@ -734,6 +735,11 @@ pub fn render_buff_sources_popup(
         ),
         BuffKind::BloodGem => format!(
             "{} Blood Gem scaling minion{} in lobby",
+            minions.len(),
+            if minions.len() == 1 { "" } else { "s" }
+        ),
+        BuffKind::UndeadAttack => format!(
+            "{} Undead attack scaling minion{} in lobby",
             minions.len(),
             if minions.len() == 1 { "" } else { "s" }
         ),
