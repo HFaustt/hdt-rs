@@ -1800,13 +1800,20 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             }
         }
 
-        // --- ZONE 3: Left Portrait Hover Hitboxes ---
+        // --- ZONE 3: Left Portrait Hover Strip (to the left of Hearthstone's portraits) ---
         let ow = hud.win.width() as f64;
         let oh = hud.win.height() as f64;
-        let col_x = if ow > 200.0 { (ow * col_fx).round() as i32 } else { 141 };
-        let col_y = if oh > 200.0 { (oh * col_fy).round() as i32 } else { 168 };
-        let col_w = if ow > 200.0 { (ow * col_fw).round().max(54.0) as i32 } else { 74 };
-        let col_h = if oh > 200.0 { (oh * col_fh).round().max(300.0) as i32 } else { 648 };
+        let col_x = if ow > 200.0 { (ow * col_fx).round() as i32 } else { 9 };
+        let col_y = if oh > 200.0 { (oh * col_fy).round() as i32 } else { 140 };
+        let col_w = if ow > 200.0 { (ow * col_fw).round().max(54.0) as i32 } else { 100 };
+        let col_h = if oh > 200.0 { (oh * col_fh).round().max(300.0) as i32 } else { 669 };
+        // Place popup to the right of Hearthstone's in-game portrait column so hovering the
+        // left strip doesn't cover the hero face, HP, armor, or medallion.
+        let popup_x = if ow > 200.0 {
+            (col_x + col_w + 12).max((ow * 0.158).round() as i32)
+        } else {
+            col_x + col_w + 12
+        };
 
         let show_portrait_layer = hud_snap.phase != BgPhase::Mulligan
             && !state.borrow().preview_hero_select
@@ -1849,7 +1856,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             hud.portrait_col.set_margin_start(col_x);
             hud.portrait_col.set_margin_top(col_y);
             hud.portrait_col.set_size_request(col_w, col_h);
-            hud.hover_popup.set_margin_start(col_x + col_w + 12);
+            hud.hover_popup.set_margin_start(popup_x);
             if is_preview {
                 hud.portrait_col.add_css_class("portrait-col-preview");
             } else {
@@ -1869,32 +1876,42 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 slot.set_child(Some(&bg));
                 if let Some(p) = maybe_p {
                     let pkey = player_key(p);
-                    if active_key.as_deref() == Some(pkey.as_str()) {
+                    let is_active = active_key.as_deref() == Some(pkey.as_str());
+                    let is_next = p.is_next_opponent && p.is_alive();
+                    if is_active {
                         slot.add_css_class("portrait-slot-active");
-                    } else if p.is_next_opponent && p.is_alive() {
+                    } else if is_next {
                         slot.add_css_class("portrait-slot-next");
                     }
-                    let top_chips = GtkBox::new(Orientation::Horizontal, 2);
-                    top_chips.set_halign(Align::End);
-                    top_chips.set_valign(Align::Start);
-                    top_chips.set_margin_top(2);
-                    top_chips.set_margin_end(2);
+                    let side_pill = GtkBox::new(Orientation::Vertical, 2);
+                    side_pill.add_css_class("portrait-side-pill");
+                    if is_active {
+                        side_pill.add_css_class("portrait-side-pill-active");
+                    } else if is_next {
+                        side_pill.add_css_class("portrait-side-pill-next");
+                    }
+                    side_pill.set_halign(Align::End);
+                    side_pill.set_valign(Align::Center);
+                    side_pill.set_margin_end(2);
+
                     let mut has_chip = false;
                     if show_lobby {
                         if let Some(t) = p.last_seen_turn {
-                            let seen_txt = if p.is_next_opponent && p.is_alive() {
+                            let seen_txt = if is_next {
                                 format!("⚔ T{t}")
                             } else {
                                 format!("T{t}")
                             };
                             let seen = Label::new(Some(&seen_txt));
                             seen.add_css_class("portrait-seen-chip");
-                            top_chips.append(&seen);
+                            seen.set_halign(Align::End);
+                            side_pill.append(&seen);
                             has_chip = true;
-                        } else if p.is_next_opponent && p.is_alive() {
+                        } else if is_next {
                             let next = Label::new(Some("⚔"));
                             next.add_css_class("portrait-seen-chip");
-                            top_chips.append(&next);
+                            next.set_halign(Align::End);
+                            side_pill.append(&next);
                             has_chip = true;
                         }
                     }
@@ -1907,12 +1924,16 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                         };
                         let tt = Label::new(Some(&txt));
                         tt.add_css_class("portrait-tribe-chip");
-                        top_chips.append(&tt);
+                        tt.set_halign(Align::End);
+                        side_pill.append(&tt);
                         has_chip = true;
                     }
-                    if has_chip {
-                        slot.add_overlay(&top_chips);
+                    if !has_chip && hv {
+                        let hint = Label::new(Some("▸"));
+                        hint.add_css_class("portrait-tribe-chip");
+                        side_pill.append(&hint);
                     }
+                    slot.add_overlay(&side_pill);
                 }
                 hud.portrait_col.append(&slot);
             }
@@ -1947,7 +1968,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
                 let target_y = col_y + (row_idx as f64 * slot_h).round() as i32;
                 let max_y = (oh.round() as i32 - 220).max(12);
                 hud.hover_popup.set_margin_top(target_y.clamp(12, max_y));
-                hud.hover_popup.set_margin_start(col_x + col_w + 12);
+                hud.hover_popup.set_margin_start(popup_x);
 
                 clear_children(&hud.hover_popup);
                 let on_close: Option<Box<dyn Fn()>> = if is_pinned_active {

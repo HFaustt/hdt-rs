@@ -436,11 +436,28 @@ window.overlay-win {{
 }}
 .portrait-slot-preview {{ border: 1px dashed rgba(148, 163, 184, 0.44); }}
 .portrait-slot-active {{
-    border-color: {accent};
-    background-color: {accent_hover};
+    border-color: transparent;
+    background-color: transparent;
 }}
 .portrait-slot-next {{
-    border-color: rgba(248, 113, 113, 0.72);
+    border-color: transparent;
+}}
+.portrait-side-pill {{
+    background-color: rgba(11, 15, 25, 0.72);
+    border: 1px solid {border};
+    border-radius: 8px;
+    padding: 3px 5px;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.34);
+    transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}}
+.portrait-side-pill-next {{
+    border-color: rgba(248, 113, 113, 0.78);
+    background-color: rgba(45, 16, 20, 0.80);
+}}
+.portrait-side-pill-active {{
+    border-color: {accent};
+    background-color: rgba(18, 22, 34, 0.92);
+    box-shadow: 0 0 12px {accent_soft};
 }}
 .portrait-seen-chip {{
     background-color: rgba(11, 15, 25, 0.90);

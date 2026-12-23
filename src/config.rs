@@ -58,9 +58,9 @@ fn default_delay_ms() -> u64 {
 fn default_alert_secs() -> u64 {
     30
 }
-pub const DEFAULT_COL_X: f64 = 0.092;
+pub const DEFAULT_COL_X: f64 = 0.006;
 pub const DEFAULT_COL_Y: f64 = 0.146;
-pub const DEFAULT_COL_W: f64 = 0.048;
+pub const DEFAULT_COL_W: f64 = 0.065;
 pub const DEFAULT_COL_H: f64 = 0.697;
 fn default_col_x() -> f64 {
     DEFAULT_COL_X

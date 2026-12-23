@@ -351,7 +351,7 @@ impl ControlPanel {
         bob_combat_cb.set_active(cfg.show_bobs_buddy_during_combat);
         let bob_shop_cb = CheckButton::with_label("Compact 'Last:' pill during Recruit");
         bob_shop_cb.set_active(cfg.show_bobs_buddy_during_shopping);
-        let hover_cb = CheckButton::with_label("Hover in-game portraits for last-seen board");
+        let hover_cb = CheckButton::with_label("Hover left of portraits for last-seen board");
         hover_cb.set_active(cfg.interactive_lobby_hover);
         let hero_select_cb = CheckButton::with_label("Show Hero Tier & Pick Rate during Hero Select");
         hero_select_cb.set_active(cfg.show_hero_select_overlay);
