@@ -1,4 +1,4 @@
-use crate::card_defs::{normalize_subset_tag, race_label, CardDb, ALL_BG_TRIBES};
+use crate::card_defs::{race_label, CardDb, ALL_BG_TRIBES};
 use crate::history::{CompletedMatch, MatchHistory};
 use crate::log_parser::{parse_loading_screen_line, parse_power_line, EntityRef, PowerEvent};
 use crate::simulator::{simulate_combat_capped, CombatOdds};
@@ -667,10 +667,12 @@ impl GameTracker {
         }
         if let Some(info) = db.get(&ent.card_id) {
             if info.is_bacon_pool_minion {
-                for s in &info.subsets {
-                    if s != "All" {
-                        self.available_tribes.insert(s.clone());
-                    }
+                // Only infer lobby tribes from single-tribe pool minions; dual-tribe minions
+                // (e.g. Demon+Naga Ominous Seer) appear whenever EITHER tribe is in the pool
+                // and would otherwise leak banned secondary tribes into `available_tribes`.
+                let mut non_all = info.subsets.iter().filter(|s| s.as_str() != "All");
+                if let (Some(single), None) = (non_all.next(), non_all.next()) {
+                    self.available_tribes.insert(single.clone());
                 }
             }
         }
@@ -768,7 +770,6 @@ impl GameTracker {
         let in_alt_tavern = tag == "RESOURCES"
             && self.entities.values().any(|e| e.alt_tavern_in_progress);
         let mut needs_combat_buff_refresh = false;
-        let ent_card_type;
         {
             let ent = self.entities.entry(eid).or_default();
             ent.id = eid;
@@ -854,18 +855,10 @@ impl GameTracker {
                 "ATTACHED" => ent.attached = num,
                 _ => {}
             }
-            ent_card_type = ent.card_type;
         }
 
         if needs_combat_buff_refresh {
             self.refresh_combat_job_buffs(db);
-        }
-
-        // Capture lobby tribes strictly from live minions after Mulligan
-        if let Some(tribe) = normalize_subset_tag(tag) {
-            if num != 0 && tribe != "All" && self.phase != BgPhase::Mulligan && ent_card_type == 4 {
-                self.available_tribes.insert(tribe.to_string());
-            }
         }
 
         if is_local_player && tag == "TURN" && num > 0 {

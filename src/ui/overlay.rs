@@ -526,7 +526,7 @@ impl OverlayHud {
         buff_bar.set_halign(Align::Start);
         buff_bar.set_valign(Align::Start);
         buff_bar.set_margin_top(653);
-        buff_bar.set_margin_start(986);
+        buff_bar.set_margin_start(1038);
         buff_bar.set_visible(false);
 
         let spell_pill = Label::new(Some("✦ +0/+0"));

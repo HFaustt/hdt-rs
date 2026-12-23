@@ -2571,7 +2571,7 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
             hud.buff_bar.set_visible(show_buff_bar);
         }
         if show_buff_bar && ow > 200.0 && oh > 200.0 {
-            let bx = (ow * 0.642).round() as i32;
+            let bx = (ow * 0.676).round() as i32;
             let by = (oh * 0.680).round() as i32;
             if hud.buff_bar.margin_start() != bx {
                 hud.buff_bar.set_margin_start(bx);
@@ -2588,8 +2588,11 @@ fn build_and_run(app: &Application, state: Rc<RefCell<SharedAppState>>) {
         let show_gem_pill = has_quilboar
             || hud_snap.buffs.blood_gem_atk > 0
             || hud_snap.buffs.blood_gem_hp > 0;
-        let has_undead = hud_snap.available_tribes.iter().any(|t| t == "Undead");
-        let show_undead_pill = has_undead || hud_snap.buffs.undead_atk_buff > 0;
+        let has_undead = hud_snap
+            .available_tribes
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case("Undead"));
+        let show_undead_pill = has_undead;
         let show_refresh_pill = hud_snap.buffs.free_refreshes > 0;
 
         if show_buff_bar {
